@@ -4,7 +4,7 @@ About 5 minutes. Lines in quotes are suggestions; say them your own way.
 
 ## Before you start
 
-- [ ] Run `node serve.cjs` and open http://localhost:5173. Reload so the sample group is showing.
+- [ ] Run `node serve.cjs` and open http://localhost:5173. You should see the homepage with an example group on the map.
 - [ ] Open an **incognito window** at the same address and leave it behind. It acts as your friend's phone, so the demo does not depend on Wi-Fi.
 - [ ] Check the internet. Only the map needs it; the recommendations work without it.
 - [ ] Take screenshots of steps 2, 3 and 5 as a backup.
@@ -12,10 +12,10 @@ About 5 minutes. Lines in quotes are suggestions; say them your own way.
 
 ## The script
 
-**1. The problem (30 seconds).** Show the sample group.
+**1. The problem (30 seconds).** Start on the homepage, then click **Try this group** on the map.
 > "Four friends live in Borivali, Malad, Andheri and Panvel. Google Maps tells you how to reach a place. It doesn't tell you which place is fair to all four."
 
-**2. The result (60 seconds).** Point at the yellow Matunga board, then scroll down and open **Why Matunga? Compare the options**.
+**2. The result (60 seconds).** Point at the Matunga photo and the numbers under it, then scroll down and open **Compare the options**.
 
 | Method | Area | Longest trip | Total time |
 |---|---|---|---|
@@ -25,21 +25,21 @@ About 5 minutes. Lines in quotes are suggestions; say them your own way.
 
 > "The lowest total time puts everyone in Borivali. That suits three people, but Meera travels 116 minutes. The middle of the map ignores the railway lines, so it's worse for the group. Ours adds 43 minutes in total and takes 41 off the longest trip."
 
-**3. The trade-off (60 seconds).** Point at number 2, Bandra Kurla Complex. Open the **Most balanced** menu next to "Best places to meet", choose **My own mix** and drag **Highest fare** to 0. BKC moves to first.
+**3. The trade-off (60 seconds).** Click the second photo, Bandra Kurla Complex. Open the **Most balanced** menu at the top, choose **My own mix** and drag **Highest fare** to 0. BKC moves to first.
 > "BKC is actually faster: 71 minutes at most, against 75. But someone pays ₹64 one way instead of ₹15, because it needs an auto. Our default counts cost, so Matunga wins. If your group doesn't mind the fare, the answer changes, and you can see why."
 
 Go back to **Most balanced**.
 
-**4. Honest failure (30 seconds).** Click the options button at the end of Meera's row and set her longest trip to **60**.
+**4. Honest failure (30 seconds).** Click the back arrow, click the train icons at the end of Meera's row, set her longest trip to **60** and click **Find our spot**.
 > "Now nothing fits. It says so, names the limit that blocks it, and shows the closest compromises, instead of pretending."
 
-Set it back to **120**.
+Go back, set it to **120** and click **Find our spot** again.
 
 **5. Directions (30 seconds).** Under "How everyone gets there", click **Meera**.
 > "Harbour Line to Kurla, change to the Central slow, get off at Matunga. She leaves at 1:40 to arrive by 2:55."
 
 **6. Shared room (75 seconds).**
-1. Scroll up, click **Invite friends by link**, enter your name, create the room.
+1. At the top, click **Invite friends by link**, enter your name, create the room.
 2. Add your start: type `borivali`, press Enter.
 3. Copy the link into the incognito window. Join as Meera, type `panvel`, press Enter.
 4. Vote as Meera. Show the vote arriving in your window.

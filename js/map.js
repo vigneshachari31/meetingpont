@@ -41,7 +41,7 @@ window.MH_MAP = function (id, stations) {
   }
   const map = new gl.Map({ container: id, style: style(), center: [72.92, 19.09], zoom: 9.9, minZoom: 8, maxZoom: 17, attributionControl: false, dragRotate: false, pitchWithRotate: false, cooperativeGestures: false });
   map.touchZoomRotate.disableRotation();
-  map.addControl(new gl.AttributionControl({ compact: false }), 'bottom-right');
+  map.addControl(new gl.AttributionControl({ compact: innerWidth <= 860 }), 'bottom-right');
 
   // Catmull-Rom through the stations, so a train line bends the way track does.
   function curve(p) {
@@ -82,11 +82,11 @@ window.MH_MAP = function (id, stations) {
   let viewKey = '', last = null;
   function fit(pts, key, pad, maxZoom = 13.5) {
     if (!pts.length || key === viewKey) return; const first = !viewKey; viewKey = key;
-    const b = new gl.LngLatBounds(); pts.forEach(p => b.extend([p[1], p[0]])); last = [b, pad, maxZoom];
+    map.resize(); const b = new gl.LngLatBounds(); pts.forEach(p => b.extend([p[1], p[0]])); last = [b, pad, maxZoom];
     map.fitBounds(b, { padding: pad, maxZoom, duration: first || still ? 0 : 900 });
   }
   return { map, setRoutes, setMarkers, fit,
-    refit() { if (last) map.fitBounds(last[0], { padding: last[1], maxZoom: last[2], duration: still ? 0 : 600 }); },
+    refit() { map.resize(); if (last) map.fitBounds(last[0], { padding: last[1], maxZoom: last[2], duration: still ? 0 : 600 }); },
     theme(t) { if (t === theme) return; theme = t; map.setStyle(style()); },
     peek(at, html) { if (at) pop.setLngLat([at.lon, at.lat]).setHTML(html).addTo(map); else pop.remove(); } };
 };

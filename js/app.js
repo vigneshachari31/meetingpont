@@ -1,5 +1,5 @@
 (function () {
-  const net = window.MH_NET, osm = window.MH_OSM, E = MH.createEngine(net, osm);
+  const net = window.MH_NET, osm = window.MH_OSM, I = window.MH_ICONS, SHOTS = window.MH_PHOTOS, E = MH.createEngine(net, osm);
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const COLORS = ['#2F6FED', '#D9531E', '#1B8F63', '#A83BB8', '#8A6A00', '#0088A0', '#CC2F63', '#5F6E22'];
@@ -9,21 +9,19 @@
   const dist = k => k < 0.95 ? Math.max(50, Math.round(k * 20) * 50) + ' m' : k.toFixed(1) + ' km';
   const CAT = { cafe: 'Café', restaurant: 'Restaurant', food_court: 'Food court', cinema: 'Cinema', library: 'Library', mall: 'Mall', gaming: 'Gaming', beach: 'Beach', park: 'Park', sight: 'Sight', coworking: 'Coworking' };
 
-  const ico = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-  const I = {
-    tune: ico('<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>'), down: '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
-    sun: ico('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>'), moon: ico('<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/>'),
-    copy: ico('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>'), map: ico('<path d="m9 4-5 2v14l5-2 6 2 5-2V4l-5 2-6-2ZM9 4v14M15 6v14"/>'),
-    cafe: ico('<path d="M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9ZM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3v2M12 3v2"/>'), restaurant: ico('<path d="M7 3v18M4 3v4a3 3 0 0 0 6 0V3M17 21v-7M17 14c-2 0-3-2-3-5s1.5-6 3-6v11Z"/>'), cinema: ico('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/>'),
-    mall: ico('<path d="M5 8h14l1 12H4L5 8ZM9 10V7a3 3 0 0 1 6 0v3"/>'), library: ico('<path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2ZM12 6v14"/>'), park: ico('<path d="M12 21v-7M12 3 6 10h3l-4 5h14l-4-5h3l-6-7Z"/>'),
-    beach: ico('<path d="M3 15c2 0 2 1.5 4.5 1.5S10 15 12 15s2.5 1.5 4.5 1.500S19 15 21 15M3 20c2 0 2 1 4.5 1S10 20 12 20s2.5 1 4.5 1S19 20 21 20"/><circle cx="12" cy="8" r="3.5"/>'), sight: ico('<path d="m12 4 2.4 5 5.6.700-4.1 3.8 1.1 5.5-5-2.700L7 19l1.1-5.500L4 9.7 9.6 9 12 4Z"/>'), coworking: ico('<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M9 8V5h6v3M3 13h18"/>'), gaming: ico('<rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.500h3"/><circle cx="16.5" cy="12.5" r="1"/>'),
-  }; I.food_court = I.restaurant;
+  // Official line colours, calmed down so they sit together. Anything new falls back to its own colour.
+  const CALM = { '#C8102E': '#C2584C', '#7A5230': '#8C6A4F', '#0B7A4B': '#3F8265', '#0091B3': '#3B87A0', '#1565C0': '#4B73B0', '#D99A00': '#B98A2C', '#D7263D': '#B9566A', '#00A19B': '#35908B' }, calm = c => CALM[c] || c;
+  // A real photo, or nothing. The tile behind it shows an icon, so a missing photo still looks finished.
+  const img = (p, lazy) => p ? `<img src="${esc(p[0])}" alt="" ${lazy ? 'loading="lazy"' : ''} onload="this.classList.add('in')" onerror="this.remove()">` : '';
+  const shot = v => `<span class="shot">${I[v.cat] || I.pin}${img(SHOTS.venues[v.name], true)}</span>`;
+  const small = matchMedia('(max-width:860px)');
+  let view = 'plan';
 
   // ---------- searchable places ----------
   const INDEX = [
-    ...E.stations.map(s => ({ n: s.name, k: s.mode === 'metro' ? 'Metro station' : 'Railway station', lat: s.lat, lon: s.lon, w: 0 })),
+    ...E.stations.map(s => ({ n: s.name, k: s.mode === 'metro' ? 'Metro station' : 'Railway station', i: s.mode === 'metro' ? 'metro' : 'rail', lat: s.lat, lon: s.lon, w: 0 })),
     ...osm.places.map(p => ({ n: p[0], k: p[1], lat: p[2], lon: p[3], w: p[1] === 'Area' ? 1 : 2 })),
-    ...osm.venues.map(v => ({ n: v[0], k: CAT[v[1]], lat: v[2], lon: v[3], w: 3 })),
+    ...osm.venues.map(v => ({ n: v[0], k: CAT[v[1]], i: v[1], lat: v[2], lon: v[3], w: 3 })),
   ].map(p => ({ ...p, l: p.n.toLowerCase() }));
   function find(q) {
     q = q.trim().toLowerCase(); if (!q) return [];
@@ -38,106 +36,134 @@
   };
   let state = null;
   state = { people: [], purpose: 'hangout', hours: 3, spend: 300, mode: 'balanced', weights: { ...MH.MODES.balanced.weights }, area: 0, venue: null };
-  for (const [n, k] of [['Aarav', 'Borivali'], ['Riya', 'Malad'], ['Kabir', 'Andheri'], ['Meera', 'Panvel']]) state.people.push(person(n, 'rail:' + k, { maxTime: 120 }));
+  const sampleGroup = () => { state.people = []; for (const [n, k] of [['Aarav', 'Borivali'], ['Riya', 'Malad'], ['Kabir', 'Andheri'], ['Meera', 'Panvel']]) state.people.push(person(n, 'rail:' + k, { maxTime: 120 })); return state.people; };
+  const blank = () => { state.people = []; state.people.push(person('')); state.people.push(person('')); };
   const next = new Date(); next.setDate(next.getDate() + ((7 - next.getDay()) % 7 || 7)); next.setHours(15, 0, 0, 0);
   const pad = n => String(n).padStart(2, '0');
   $('#date').value = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}`; $('#time').value = '15:00';
-  $('#purpose').innerHTML = Object.entries(MH.PURPOSES).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join('');
+  $('#purpose').value = 'hangout';
+  const SHORT = { hangout: 'Hang out', meal: 'Food', study: 'Study', business: 'Work', outdoors: 'Park', sights: 'Sights' };
+  $('#purposes').insertAdjacentHTML('beforeend', Object.entries(MH.PURPOSES).map(([k, p]) => `<label title="${p.label}"><input type="radio" name="purpose" value="${k}">${I[k]}${SHORT[k] || p.label}</label>`).join(''));
+  const syncPurpose = () => { const on = $(`#purposes [value="${$('#purpose').value}"]`); if (on) on.checked = true; }; syncPurpose();
+  $('#purposes').addEventListener('change', e => { $('#purpose').value = e.target.value; e.target.closest('label').scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); $('#purpose').dispatchEvent(new Event('input')); });
   $('#hours').value = 3; $('#spend').value = 300;
   const when = () => { const d = new Date($('#date').value + 'T' + ($('#time').value || '15:00')); return isNaN(d) ? next : d; };
 
   // ---------- map ----------
-  const hasMap = !!window.L; let map, tiles, layers, stationLayer, picking = null;
-  function setTiles() { if (hasMap && !tiles) tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'tiles', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map); }
+  const M = MH_MAP('map', E.stations.map(s => ({ ...s, color: calm(s.color) }))), hasMap = !!M; let picking = null, example = null;
   if (hasMap) {
-    map = L.map('map', { zoomControl: false }).setView([19.08, 72.89], 11); L.control.zoom({ position: 'bottomright' }).addTo(map);
-    stationLayer = L.layerGroup(); layers = L.layerGroup().addTo(map);
-    for (const s of E.stations) L.circleMarker([s.lat, s.lon], { radius: 4, color: s.color, weight: 2, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(esc(s.name) + (s.mode === 'metro' ? ' metro' : '')).addTo(stationLayer);
-    const vis = () => map.getZoom() >= 13 ? stationLayer.addTo(map) : stationLayer.remove();
-    map.on('zoomend', vis);
-    map.on('click', e => { if (picking) { const p = picking; stopPick(); setPlace(p, { n: 'Pinned spot', lat: e.latlng.lat, lon: e.latlng.lng }); } });
-  } else $('#map').innerHTML = '<p class="nomap">The map could not load. Check your internet connection. Recommendations still work.</p>';
-  function startPick(p) { picking = p; $('#pickbar span').textContent = `Click the map to set where ${p.name || 'this person'} starts`; $('#pickbar').hidden = false; map.getContainer().style.cursor = 'crosshair'; if (innerWidth <= 860) scrollTo({ top: 0 }); }
-  function stopPick() { picking = null; $('#pickbar').hidden = true; map.getContainer().style.cursor = ''; }
-  $('#pickbar button').onclick = stopPick;
+    M.map.on('click', e => { if (picking) { const p = picking; stopPick(); setPlace(p, { n: 'Pinned spot', lat: e.lngLat.lat, lon: e.lngLat.lng }); } });
+    for (const [k, i, f] of [['in', 'plus', () => M.map.zoomIn()], ['out', 'minus', () => M.map.zoomOut()], ['fit', 'fit', () => M.refit()]]) { const b = $(`[data-map=${k}]`); b.innerHTML = I[i]; b.onclick = f; }
+  } else { $('.mapctl').hidden = true; $('#map').innerHTML = '<p class="nomap">The map could not load. Check your internet connection. Recommendations still work.</p>'; }
+  function startPick(p) { picking = p; $('#pickbar span').textContent = `Tap the map where ${p.name || 'this person'} starts`; $('#pickbar').hidden = false; $('#example').hidden = true; $('#map').classList.add('picking'); if (small.matches) $('.mapwrap').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  function stopPick() { picking = null; $('#pickbar').hidden = true; $('#map').classList.remove('picking'); }
+  $('#pickbar button').onclick = () => { stopPick(); drawMap(); };
 
-  function drawMap(res, js) {
-    if (!hasMap) return; layers.clearLayers(); const pts = [];
-    // Shared track: nudge each person's line sideways so nobody's route hides another's.
-    const nudge = (line, i) => { const el = line.getElement(), k = (i - (js.length - 1) / 2) * 5; if (el) el.style.transform = `translate(${k}px,${k * .7}px)`; };
-    if (js) js.forEach((j, i) => {
-      const c = res.group[i].color;
-      for (const l of j.legs) {
-        const line = l.type === 'ride' ? l.stops.map(s => [s.lat, s.lon]) : [[l.from.lat, l.from.lon], [l.to.lat, l.to.lon]];
-        if (l.type === 'ride') nudge(L.polyline(line, { color: '#fff', weight: 8, opacity: .9, interactive: false }).addTo(layers), i);
-        nudge(L.polyline(line, { color: c, weight: l.type === 'ride' ? 5 : 4, dashArray: l.type === 'walk' ? '1 8' : l.type === 'ride' ? null : '9 8', interactive: false }).addTo(layers), i);
-      }
-    });
-    if (res && res.top[state.area]) for (const v of res.top[state.area].venues.list) { const on = state.venue && state.venue.id === v.id; L.circleMarker([v.lat, v.lon], { radius: on ? 10 : 6, color: '#101418', weight: 2, fillColor: '#FFD21F', fillOpacity: 1 }).bindTooltip(esc(v.name)).on('click', () => pickVenue(v.id)).addTo(layers); }
-    for (const p of room ? room.people : state.people) if (p.lat != null) { pts.push([p.lat, p.lon]); L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="pin" style="--c:${p.color}">${initial(p)}</div>`, iconSize: [30, 30] }), title: p.name }).addTo(layers); }
-    if (res) res.top.forEach((r, i) => { const on = i === state.area; pts.push([r.area.lat, r.area.lon]);
-      L.marker([r.area.lat, r.area.lon], { zIndexOffset: on ? 900 : 500, title: r.area.name, icon: L.divIcon({ className: '', html: `<div class="apin ${on ? 'on' : ''}">${esc(r.area.name)}</div>`, iconSize: [0, 0] }) }).on('click', () => choose(i)).addTo(layers); });
-    const wide = innerWidth > 860, key = wide + JSON.stringify(pts.map(p => p.map(x => x.toFixed(3))));
-    if (pts.length && key !== drawMap.key) { drawMap.key = key; map.fitBounds(pts, { paddingTopLeft: [wide ? 510 : 45, 55], paddingBottomRight: [wide ? 70 : 45, 55], maxZoom: 14, animate: false }); }
+  const lngLat = s => [s.lon, s.lat];
+  // Road legs get a gentle bow: we know the two ends, not the exact streets.
+  const bow = (a, b) => { const [x1, y1] = lngLat(a), [x2, y2] = lngLat(b), cx = (x1 + x2) / 2 - (y2 - y1) * .16, cy = (y1 + y2) / 2 + (x2 - x1) * .16; return Array.from({ length: 13 }, (_, i) => { const t = i / 12; return [(1 - t) ** 2 * x1 + 2 * t * (1 - t) * cx + t * t * x2, (1 - t) ** 2 * y1 + 2 * t * (1 - t) * cy + t * t * y2]; }); };
+  const trips = (js, group) => js.map((j, i) => ({ color: group[i].color, legs: j.legs.map(l => l.type === 'ride' ? { kind: 'ride', pts: l.stops.map(lngLat) } : l.type === 'walk' ? { kind: 'walk', pts: [lngLat(l.from), lngLat(l.to)] } : { kind: 'road', pts: bow(l.from, l.to) }) }));
+  const peek = v => M.peek(v, `${SHOTS.venues[v.name] ? shot(v) : ''}<b>${esc(v.name)}</b><small>${CAT[v.cat]}, ${dist(v.km)} from the centre</small>`);
+  function drawMap() {
+    if (!hasMap) return;
+    const people = room ? room.people : state.people, onResults = view !== 'plan' && res && res.top && res.top.length;
+    // Before anyone is added, the map explains the idea with an example group.
+    const demo = view === 'plan' && !room && !picking && !document.body.classList.contains('joining') && !people.some(p => p.lat != null);
+    if (demo && !example) { const keep = state.people, g = sampleGroup(); state.people = keep; example = E.recommend(g, { when: next, purpose: 'hangout', spend: 300, weights: MH.MODES.balanced.weights }); example.group = g; }
+    $('#example').hidden = !demo;
+    const R0 = demo ? example : onResults ? res : null, sel = R0 && R0.top[demo ? 0 : state.area], js = demo ? sel.journeys : onResults ? current() : null, marks = [], pts = [];
+    if (demo) $('#example span').textContent = `${example.group.map(p => p.name).join(', ').replace(/, (?=[^,]*$)/, ' and ')} meet in ${sel.area.name}.`;
+    M.setRoutes(js && js.every(Boolean) ? trips(js, R0.group) : [], js ? JSON.stringify([R0.group.map(p => [p.lat, p.lon, p.color]), sel.area.id, state.venue && !demo && state.venue.id, js.map(j => j && j.min)]) : '');
+    for (const p of demo ? example.group : people) if (p.lat != null) { pts.push([p.lat, p.lon]); marks.push({ key: (demo ? 'x' : 'p') + p.id, lat: p.lat, lon: p.lon, cls: '', z: 4, title: p.name || 'Start', html: `<div class="pin" style="--c:${p.color}">${initial(p)}</div>` }); }
+    if (R0) (demo ? [sel] : R0.top).forEach((r, i) => { const on = r === sel; pts.push([r.area.lat, r.area.lon]);
+      const at = on && state.venue && !demo ? state.venue : r.area;
+      if (on) marks.push({ key: 'core' + r.area.id, lat: at.lat, lon: at.lon, cls: '', z: 5, title: '', html: '<span class="core"></span>' });
+      marks.push({ key: 'a' + r.area.id + on, lat: at.lat, lon: at.lon, cls: on ? 'on' : '', z: on ? 6 : 3, anchor: 'bottom', title: r.area.name, html: `<span class="apin" ${on ? 'style="margin-bottom:20px"' : ''}>${esc(!on && small.matches ? i + 1 : on && state.venue && !demo ? state.venue.name : r.area.name)}</span>`, click: demo ? null : () => choose(i) }); });
+    if (onResults) for (const v of sel.venues.list) if (!state.venue || state.venue.id !== v.id) marks.push({ key: 'v' + v.id, lat: v.lat, lon: v.lon, cls: '', z: 2, title: v.name, html: `<span class="vpin">${I[v.cat] || I.pin}</span>`, click: () => { M.peek(null); pickVenue(v.id); const b = $(`[data-v="${v.id}"]`); if (b) b.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, hover: on => on ? peek(v) : M.peek(null) });
+    M.setMarkers(marks); M.peek(null);
+    const m = small.matches, near = onResults && state.venue ? [[state.venue.lat, state.venue.lon], [sel.area.lat, sel.area.lon], ...sel.venues.list.map(v => [v.lat, v.lon])] : pts;
+    M.fit(near.length === 1 ? [...near, [19.02, 72.84], [19.2, 72.97]] : near, m + view + JSON.stringify(near.map(p => p.map(x => (+x).toFixed(3)))), m ? { top: 52, bottom: demo ? 100 : 44, left: 64, right: 48 } : { top: 90, bottom: 90, left: demo || view === 'plan' ? 150 : 90, right: 90 }, near === pts ? 13 : 15.5);
   }
+  small.addEventListener('change', () => drawMap());
+
+  // ---------- views ----------
+  function go(v, push) {
+    if (v === view) return; view = v; document.body.dataset.view = v; $('.col').scrollTop = 0; scrollTo(0, 0);
+    if (push) history.pushState({ v }, '', location.href); if (v === 'results' && res) render(true); else drawMap();
+  }
+  onpopstate = e => { if (!room) go(e.state && e.state.v === 'results' && res ? 'results' : 'plan'); };
+  const edit = () => history.state && history.state.v === 'results' ? history.back() : go('plan');
+  $('#back').innerHTML = I.back; $('#back').onclick = $('#summary').onclick = edit;
+  $('#planner').onsubmit = e => {
+    e.preventDefault(); if (room) return; const need = state.people.filter(p => p.lat == null), have = state.people.length - need.length;
+    document.querySelectorAll('.person').forEach(li => li.classList.toggle('miss', have < 2 && need.some(p => String(p.id) === li.dataset.id)));
+    if (have < 2) { $('#plan-err').textContent = have ? 'Add one more starting point.' : 'Add at least two starting points.'; const f = $('.person.miss [data-f=place]'); if (f) f.focus(); else $('#add').click(); return; }
+    update(); go('results', true);
+  };
 
   // ---------- people ----------
-  const initial = p => esc((p.name || '').trim()[0] || '?').toUpperCase(), face = p => `<span class="face" style="--c:${p.color}" aria-hidden="true">${initial(p)}</span>`;
-  const open = new Set();
+  const initial = p => /^Person \d$/.test(p.name) ? p.name.slice(-1) : esc((p.name || '').trim()[0] || String(state.people.indexOf(p) + 1 || '·')).toUpperCase(), face = p => `<span class="face" style="--c:${p.color}" aria-hidden="true">${initial(p)}</span>`;
+  const MODE = { rail: 'Local train', metro: 'Metro', hire: 'Auto or taxi', car: 'Own car', bike: 'Two-wheeler' }, open = new Set();
   function setPlace(p, o) { p.place = o.n; p.lat = o.lat; p.lon = o.lon; renderPeople(); update(); }
   function renderPeople() {
-    $('#people').innerHTML = state.people.map(p => `<li class="person" data-id="${p.id}" style="--c:${p.color}">
-      <div class="main">${face(p)}<input data-f="name" value="${esc(p.name)}" placeholder="Name" aria-label="Name" maxlength="24">
-      <div class="combo"><input data-f="place" value="${esc(p.place)}" placeholder="Starting from" aria-label="Where ${esc(p.name || 'this person')} starts" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off"><ul role="listbox" hidden></ul></div>
-      <button class="icon" data-a="edit" type="button" aria-expanded="${open.has(p.id)}" aria-label="Travel options for ${esc(p.name || 'this person')}" title="Travel options">${I.tune}</button></div>
-      ${open.has(p.id) ? `<div class="edit"><div class="checks">${[['rail', 'Local train'], ['metro', 'Metro'], ['hire', 'Auto / taxi'], ['car', 'Own car'], ['bike', 'Two-wheeler']].map(([k, t]) => `<label><input type="checkbox" data-m="${k}" ${p.modes[k] ? 'checked' : ''}>${t}</label>`).join('')}</div>
-      <div class="limits"><label>Longest trip, one way (min)<input data-n="maxTime" type="number" min="10" max="240" step="5" value="${p.maxTime}"></label><label>Budget for the outing (₹)<input data-n="budget" type="number" min="0" step="50" value="${p.budget}"></label>
+    $('#people').innerHTML = state.people.map((p, i) => { const n = esc(p.name || 'this person'); return `<li class="person" data-id="${p.id}" style="--c:${p.color}">
+      <div class="main">${face(p)}<input data-f="name" value="${esc(p.name)}" placeholder="${i || room ? 'Friend' : 'You'}" aria-label="Name" maxlength="24" autocomplete="off">
+      <div class="combo"><input data-f="place" value="${esc(p.place)}" placeholder="${i ? 'Starting from' : 'Station, area or college'}" aria-label="Where ${n} starts" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off"><ul role="listbox" hidden></ul></div>
+      <button class="modes" data-a="edit" type="button" aria-expanded="${open.has(p.id)}" aria-label="Travel options for ${n}" title="Travel options">${Object.keys(MODE).filter(k => p.modes[k]).slice(0, 3).map(k => I[k]).join('') || I.walk}</button></div>
+      ${open.has(p.id) ? `<div class="prefs"><p>Happy to take</p><div class="toggles">${Object.entries(MODE).map(([k, t]) => `<label><input type="checkbox" data-m="${k}" ${p.modes[k] ? 'checked' : ''}>${I[k]}${t}</label>`).join('')}</div>
+      <div class="limits"><label>Longest trip (min)<input data-n="maxTime" type="number" min="10" max="240" step="5" value="${p.maxTime}"></label><label>Total budget (₹)<input data-n="budget" type="number" min="0" step="50" value="${p.budget}"></label>
       <label>Most walking (km)<input data-n="maxWalk" type="number" min="0.2" max="5" step="0.1" value="${p.maxWalk}"></label><label>Most changes<input data-n="maxChanges" type="number" min="0" max="6" value="${p.maxChanges}"></label></div>
-      <div class="actions">${hasMap ? '<button class="quiet" data-a="pick" type="button">Pick start on map</button>' : ''}<button class="quiet" data-a="gps" type="button">Use my current location</button>${room ? '' : '<button class="quiet" data-a="remove" type="button">Remove</button>'}</div></div>` : ''}${room ? `<label class="hide"><input type="checkbox" data-h ${p.hidden ? 'checked' : ''}>Hide my start and route from the group</label>` : ''}</li>`).join('');
-    $('#add').disabled = state.people.length >= MAX;
+      ${room || state.people.length < 2 ? '' : `<button class="text" data-a="remove" type="button">Remove ${n}</button>`}</div>` : ''}${room ? `<label class="hide"><input type="checkbox" data-h ${p.hidden ? 'checked' : ''}>Hide my start and route from the group</label>` : ''}</li>`; }).join('');
+    $('#add').disabled = state.people.length >= MAX; $('#clear').hidden = !!room || !state.people.some(p => p.lat != null || p.name); $('#plan-err').textContent = '';
   }
   // After choosing a place from the list, move on to the next person still missing one.
   function pickPlace(p, o) {
     setPlace(p, o);
     const next = state.people.find(x => x.lat == null), row = id => P.querySelector(`[data-id="${id}"]`);
-    if (next) row(next.id).querySelector(next.name ? '[data-f=place]' : '[data-f=name]').focus();
+    if (next) row(next.id).querySelector('[data-f=place]').focus();
     else if (room) row(p.id).querySelector('[data-a=edit]').focus();
-    else $('#add').focus();
+    else $('#find').focus({ preventScroll: true });
   }
   const who = el => state.people.find(p => String(p.id) === el.closest('.person').dataset.id);
   let hits = [], active = -1;
-  function list(input, items) {
-    const ul = input.nextElementSibling; hits = items; active = items.length ? 0 : -1; ul.hidden = !input.value.trim();
-    input.setAttribute('aria-expanded', !ul.hidden);
-    ul.innerHTML = items.length ? items.map((o, i) => `<li role="option" data-i="${i}" aria-selected="${i === 0}">${esc(o.n)}<small>${o.k}</small></li>`).join('') : '<li>No match. Try a station or area, or pick on the map.</li>';
+  function list(input) {
+    const ul = input.nextElementSibling, q = input.value.trim(), typed = q && q !== who(input).place, found = typed ? find(q) : [];
+    hits = [...found, ...(typed && found.length ? [] : [{ act: 'gps', n: 'Use current location', i: 'gps', k: '' }, ...(hasMap ? [{ act: 'pick', n: 'Pick on the map', i: 'pin', k: '' }] : [])])];
+    active = typed && found.length ? 0 : -1; ul.hidden = false; input.setAttribute('aria-expanded', true);
+    ul.innerHTML = (typed && !found.length ? `<li class="none">Nothing called "${esc(q)}". Try the nearest station.</li>` : '') + hits.map((o, i) => `<li role="option" data-i="${i}" aria-selected="${i === active}">${I[o.i] || I.pin}<span>${esc(o.n)}</span><small>${o.k}</small></li>`).join('');
+  }
+  function take(p, h) {
+    if (!h.act) return pickPlace(p, h); document.activeElement.blur();
+    if (h.act === 'pick') return startPick(p);
+    if (!navigator.geolocation) return toast('This browser cannot share a location'); toast('Finding you');
+    navigator.geolocation.getCurrentPosition(g => pickPlace(p, { n: 'Current location', lat: g.coords.latitude, lon: g.coords.longitude }), () => toast('Could not get your location. Search for a place instead.'));
   }
   const P = $('#people');
   P.addEventListener('input', e => {
     const t = e.target, p = who(t);
-    if (t.dataset.f === 'name') { p.name = t.value; t.previousElementSibling.textContent = (p.name.trim()[0] || '?').toUpperCase(); later(); }
-    if (t.dataset.f === 'place') list(t, find(t.value));
+    if (t.dataset.f === 'name') { p.name = t.value; t.previousElementSibling.textContent = (p.name.trim()[0] || String(state.people.indexOf(p) + 1)).toUpperCase(); later(); }
+    if (t.dataset.f === 'place') { t.closest('.person').classList.remove('miss'); list(t); }
     if (t.dataset.n && t.value !== '' && t.checkValidity()) { p[t.dataset.n] = +t.value; later(); }
     if ('h' in t.dataset) { p.hidden = t.checked; update(); }
-    if (t.dataset.m) { p.modes[t.dataset.m] = t.checked; update(); }
+    if (t.dataset.m) { p.modes[t.dataset.m] = t.checked; t.closest('.person').querySelector('.modes').innerHTML = Object.keys(MODE).filter(k => p.modes[k]).slice(0, 3).map(k => I[k]).join('') || I.walk; update(); }
   });
-  P.addEventListener('focusin', e => { if (e.target.dataset.f === 'place') e.target.select(); });
+  P.addEventListener('focusin', e => { if (e.target.dataset.f === 'place') { e.target.select(); list(e.target); } });
   P.addEventListener('focusout', e => { const t = e.target; if (t.dataset.f === 'place') { t.nextElementSibling.hidden = true; t.setAttribute('aria-expanded', false); t.value = who(t).place; } });
-  P.addEventListener('mousedown', e => { const li = e.target.closest('.combo li'); if (li) { e.preventDefault(); if (li.dataset.i) pickPlace(who(li), hits[li.dataset.i]); } });
+  P.addEventListener('mousedown', e => { const li = e.target.closest('.combo li'); if (li) { e.preventDefault(); if (li.dataset.i) take(who(li), hits[li.dataset.i]); } });
   P.addEventListener('keydown', e => {
     const t = e.target; if (t.dataset.f !== 'place' || t.nextElementSibling.hidden) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!hits.length) return; active = (active + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length; [...t.nextElementSibling.children].forEach((l, i) => { l.setAttribute('aria-selected', i === active); if (i === active) l.scrollIntoView({ block: 'nearest' }); }); }
-    if (e.key === 'Enter' && hits[active]) { e.preventDefault(); pickPlace(who(t), hits[active]); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!hits.length) return; active = active < 0 ? (e.key === 'ArrowDown' ? 0 : hits.length - 1) : (active + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length; [...t.nextElementSibling.querySelectorAll('[data-i]')].forEach((l, i) => { l.setAttribute('aria-selected', i === active); if (i === active) l.scrollIntoView({ block: 'nearest' }); }); }
+    if (e.key === 'Enter' && hits[active]) { e.preventDefault(); take(who(t), hits[active]); }
     if (e.key === 'Escape') t.nextElementSibling.hidden = true;
   });
   P.addEventListener('click', e => {
     const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a, p = who(b);
     if (a === 'edit') { open.has(p.id) ? open.delete(p.id) : open.add(p.id); renderPeople(); P.querySelector(`[data-id="${p.id}"] [data-a=edit]`).focus(); }
     if (a === 'remove') { state.people = state.people.filter(x => x !== p); renderPeople(); update(); }
-    if (a === 'pick') startPick(p);
-    if (a === 'gps') { if (!navigator.geolocation) return toast('This browser cannot share a location'); navigator.geolocation.getCurrentPosition(g => setPlace(p, { n: 'Current location', lat: g.coords.latitude, lon: g.coords.longitude }), () => toast('Could not get your location. Search for a place instead.')); }
   });
-  $('#add').onclick = () => { state.people.push(person('')); renderPeople(); update(); P.lastElementChild.querySelector('input').focus(); };
-  $('#clear').onclick = () => { state.people = []; state.people.push(person('')); state.people.push(person('')); open.clear(); renderPeople(); update(); $('#clear').hidden = true; P.querySelector('input').focus(); };
+  $('#add').onclick = () => { state.people.push(person('')); renderPeople(); update(); P.lastElementChild.querySelector('[data-f=place]').focus(); };
+  $('#clear').onclick = () => { blank(); sample = false; open.clear(); renderPeople(); update(); };
+  $('#example button').onclick = () => { sampleGroup(); sample = true; renderPeople(); update(); go('results', true); };
 
   // ---------- plan inputs ----------
   for (const id of ['date', 'time', 'purpose', 'hours', 'spend']) $('#' + id).addEventListener('input', () => { state.purpose = $('#purpose').value; state.hours = +$('#hours').value; state.spend = Math.max(0, +$('#spend').value || 0); later(); });
@@ -151,17 +177,17 @@
   $('#sliders').addEventListener('input', e => { state.weights[e.target.dataset.w] = e.target.value / 100; e.target.nextElementSibling.value = e.target.value; later(); });
 
   // ---------- results ----------
-  let res = null, timer; const later = () => { clearTimeout(timer); timer = setTimeout(update, 180); };
+  let res = null, timer, stripKey = ''; const later = () => { clearTimeout(timer); timer = setTimeout(update, 180); };
   function update() {
     clearTimeout(timer);
     if (room) return save();
     const group = state.people.filter(p => p.lat != null).map((p, i) => ({ ...p, name: p.name.trim() || 'Person ' + (state.people.indexOf(state.people.find(x => x.id === p.id)) + 1) }));
     state.area = 0; state.venue = null;
-    if (group.length < 2) { res = null; $('#results').innerHTML = '<p class="empty">Add where at least two people start from. The best areas show up here straight away.</p>'; drawMap(null); return; }
+    if (group.length < 2) { res = null; $('#results').innerHTML = ''; if (view === 'results') go('plan'); else drawMap(); return; }
     res = E.recommend(group, { when: when(), purpose: state.purpose, spend: state.spend, weights: state.mode === 'custom' ? state.weights : MH.MODES[state.mode].weights });
-    res.group = group; render();
+    res.group = group; if (view === 'plan') drawMap(); else render();
   }
-  function choose(i) { state.area = i; state.venue = null; render();  }
+  function choose(i) { if (i === state.area && !state.venue) return; state.area = i; state.venue = null; render(true); }
   function pickVenue(id) { state.venue = state.venue && state.venue.id === id ? null : res.top[state.area].venues.list.find(v => v.id === id); render(); }
   const current = () => !state.venue ? res.top[state.area].journeys : room ? state.venue.journeys : E.toVenue(res, state.venue, state.spend);
 
@@ -176,8 +202,8 @@
   }
   function bar(j, max) {
     if (j.hidden) return `<div class="bar" aria-hidden="true"><i class="secret" style="width:${j.min / max * 100}%"></i></div>`;
-    const seg = (cls, min, c) => min < 0.5 ? '' : `<i class="${cls}" style="width:${min / max * 100}%;${c ? '--c:' + c : ''}"></i>`;
-    return `<div class="bar" aria-hidden="true">${j.legs.map(l => l.type === 'ride' ? seg('wait', l.wait) + seg('ride', l.min, l.line.color) : seg(l.type, l.min)).join('')}</div>`;
+    const seg = (cls, min, icon, c) => min < 0.5 ? '' : `<i class="${cls}" style="width:${min / max * 100}%;${c ? '--c:' + c : ''}">${min / max > .055 && icon ? I[icon] : ''}</i>`;
+    return `<div class="bar" aria-hidden="true">${j.legs.map(l => l.type === 'ride' ? seg('wait', l.wait) + seg('ride', l.min, l.line.mode === 'metro' ? 'metro' : 'rail', calm(l.line.color)) : seg(l.type, l.min, l.type)).join('')}</div>`;
   }
   const spot = (x, dest) => x.line ? esc(x.name) + (x.line.mode === 'metro' ? ' metro' : ' station') : dest;
   function steps(j, destName) {
@@ -186,33 +212,33 @@
       const start = t;
       if (l.type === 'ride') {
         const s = l.line.stops, up = l.to.seq > l.from.seq, key = l.line.mode + ':' + s[up ? s.length - 1 : 0], n = l.stops.length - 1, kind = /Fast|Slow/.test(l.line.service) ? ' ' + l.line.service.toLowerCase() : '';
-        out.push([start, `${l.line.name}${kind} to ${esc(l.to.name)}`, `From ${esc(l.from.name)}, towards ${esc(osm.stations[key][0])}. ${n} stop${n > 1 ? 's' : ''}, ${Math.round(l.min)} min, after a wait of about ${Math.max(1, Math.round(l.wait))} min. ${l.fare ? 'Ticket about ' + rs(l.fare) + '.' : 'Same ticket.'}`, l.line.color]);
+        out.push([start, `${l.line.name}${kind} to ${esc(l.to.name)}`, `From ${esc(l.from.name)}, towards ${esc(osm.stations[key][0])}. ${n} stop${n > 1 ? 's' : ''}, ${Math.round(l.min)} min, after a wait of about ${Math.max(1, Math.round(l.wait))} min. ${l.fare ? 'Ticket about ' + rs(l.fare) + '.' : 'Same ticket.'}`, calm(l.line.color), l.line.mode === 'metro' ? 'metro' : 'rail']);
         tick(l.min + l.wait);
       } else {
         if (l.min >= 1) {
           const m = `${Math.round(l.min)} min`;
-          if (l.type === 'walk') out.push([start, l.change ? (l.from.key === l.to.key ? `Change trains at ${esc(l.to.name)}` : `Walk across to ${spot(l.to)}`) : `Walk to ${spot(l.to, destName)}`, l.change ? m : `${dist(l.km)}, ${m}`]);
-          else out.push([start, `${l.label} to ${spot(l.to, destName)}`, `${l.km.toFixed(1)} km, ${m}, about ${rs(l.fare)}`, l.type === 'hire' ? '#FFD21F' : 'var(--ink)']);
+          if (l.type === 'walk') out.push([start, l.change ? (l.from.key === l.to.key ? `Change trains at ${esc(l.to.name)}` : `Walk across to ${spot(l.to)}`) : `Walk to ${spot(l.to, destName)}`, l.change ? m : `${dist(l.km)}, ${m}`, '', 'walk']);
+          else out.push([start, `${l.label} to ${spot(l.to, destName)}`, `${l.km.toFixed(1)} km, ${m}, about ${rs(l.fare)}`, '#55564F', l.type]);
         }
         tick(l.min);
       }
     }
-    out.push([t, `Arrive at ${destName}`, '']);
-    return `<ol class="steps">${out.map(([a, b, c, col]) => `<li ${col ? `style="--c:${col}"` : ''}><time>${clock(a)}</time><b>${b}</b>${c ? `<small>${c}</small>` : ''}</li>`).join('')}</ol>`;
+    out.push([t, `Arrive at ${destName}`, '', '', 'pin']);
+    return `<ol class="steps">${out.map(([a, b, c, col, ic]) => `<li class="${ic === 'pin' ? 'end' : ic}" ${col ? `style="--c:${col}"` : ''}><span class="g">${I[ic]}</span><time>${clock(a)}</time><b>${b}</b>${c ? `<small>${c}</small>` : ''}</li>`).join('')}</ol>`;
   }
   // OpenStreetMap writes hours as "Mo-Fr 07:00-21:00". Make that readable without changing the meaning.
   const DAYS = { Mo: 'Mon', Tu: 'Tue', We: 'Wed', Th: 'Thu', Fr: 'Fri', Sa: 'Sat', Su: 'Sun', PH: 'holidays' };
-  const hours = h => h === '24/7' ? 'Open 24 hours' : esc(h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, d => DAYS[d]).replace(/^Mon-Sun(, ?holidays)? ?/, 'Daily ').replace(/,(?=\S)/g, ', ').replace(/\boff\b/g, 'closed'));
+  const hours = h => h === '24/7' ? 'Open 24 hours' : esc(h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/gi, d => DAYS[d] || DAYS[d[0].toUpperCase() + d[1].toLowerCase()]).replace(/\b(mon|tue|wed|thu|fri|sat|sun)\b/g, d => d[0].toUpperCase() + d.slice(1)).replace(/^Mon-Sun(, ?holidays)? ?/, 'Daily ').replace(/,(?=\S)/g, ', ').replace(/\boff\b/g, 'closed'));
   const routeName = j => j.names ? j.names.join(', ') || 'Walk' : j.hidden ? '' : j.kind === 'transit' ? [...new Set(j.legs.filter(l => l.type !== 'walk').map(l => l.type === 'ride' ? l.line.name : l.label))].join(', ') : j.kind === 'walk' ? 'Walk' : j.legs[0].label;
 
   function detail(r) {
     const js = current(), destName = state.venue ? state.venue.name : r.area.name, D = esc(destName), end = new Date(when().getTime() + state.hours * 36e5);
     if (js.some(j => !j)) return `<div class="note">Someone in the group has no route to ${D} within their settings. Pick another place.</div>` + places(r);
     const m = E.measure(js), max = Math.max(m.longest, ...res.top.map(t => t.m.longest)), g = res.group;
-    const bad = js.flatMap((j, i) => j.issues.map(x => `<li>${esc(g[i].name)}: ${x.text}</li>`)), low = Math.min(...js.map(j => j.fare));
+    const bad = js.flatMap((j, i) => j.issues.map(x => `<li>${esc(g[i].name)}: ${x.text}</li>`));
     const query = state.venue ? `${state.venue.lat},${state.venue.lon}` : `${r.area.lat},${r.area.lon}`;
-    return `<div class="board"><div class="mr" lang="mr">${esc(r.area.mr || '')}</div><div class="en ${r.area.name.length > 14 ? 'long' : ''}">${esc(r.area.name)}</div>
-        <div class="facts"><div><b>${m.longest} min</b><span>longest trip</span></div><div><b>${Math.round(m.average)} min</b><span>average</span></div><div><b>${low === m.maxFare ? rs(low) : `${rs(low)}–${m.maxFare}`}</b><span>one-way fare</span></div></div></div>
+    const all = js.map(j => j.fare * 2 + state.spend), range = a => Math.min(...a) === Math.max(...a) ? rs(a[0]) : `${rs(Math.min(...a))}–${Math.round(Math.max(...a)).toLocaleString('en-IN')}`;
+    return `<div class="facts"><div><b>${m.longest} min</b><span>longest trip</span></div><div><b>${Math.round(m.average)} min</b><span>average trip</span></div><div><b>${range(js.map(j => j.fare))}</b><span>fare, one way</span></div><div><b>${range(all)}</b><span>each, all in</span></div></div>
       ${bad.length ? `<div class="note">Over someone's limit here:<ul>${bad.join('')}</ul></div>` : ''}
       <p class="why">${why(r)}</p>${ballot(r)}
       <h3>${state.venue ? `Getting to ${D}` : 'How everyone gets there'}</h3>
@@ -220,45 +246,54 @@
         ${j.hidden ? '<p class="foot mute">This person keeps their start and route private.</p>' : steps(j, D)}
         <p class="foot mute">${rs(j.fare * 2 + state.spend)} for the outing: ${rs(j.fare * 2)} travel both ways, ${rs(state.spend)} there. Home by about ${clock(back)}.${late ? ' That is late, so check the last train.' : ''}${j.alternatives.length ? ` Other ways: ${j.alternatives.map(a => `${routeName(a)}, ${a.min} min, ${rs(a.fare)}`).join('; ')}.` : ''}</p></details>`; }).join('')}
       ${places(r)}
-      <details class="more" data-k="more"><summary>Why ${esc(r.area.name)}? Compare the options${I.down}</summary>${scoreNote(r)}${compare()}</details>
-      <div class="dock"><button type="button" class="solid" data-share="wa">Share on WhatsApp</button><button type="button" class="line" data-share="copy" aria-label="Copy plan" title="Copy plan">${I.copy}</button><a class="line" target="_blank" rel="noopener" aria-label="Open in Google Maps" title="Open in Google Maps" href="https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=transit">${I.map}</a></div>`;
+      <details class="more" data-k="more"><summary>Compare the options${I.down}</summary>${scoreNote(r)}${compare()}</details>
+      <div class="dock"><button type="button" class="${room && !room.final ? 'line wide' : 'solid'}" data-share="wa">Share on WhatsApp</button><button type="button" class="line" data-share="copy" aria-label="Copy plan" title="Copy plan">${I.copy}</button><a class="line" target="_blank" rel="noopener" aria-label="Open in Google Maps" title="Open in Google Maps" href="https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=transit">${I.map}</a></div>`;
   }
   function places(r) {
-    return `<h3>Places in ${esc(r.area.name)}</h3><ul>${r.venues.list.map(v => `<li><button type="button" class="venue" data-v="${v.id}" aria-pressed="${!!state.venue && state.venue.id === v.id}"><span class="ic">${I[v.cat] || ''}</span><span><b>${esc(v.name)}</b><small>${v.cuisine ? esc(v.cuisine[0].toUpperCase() + v.cuisine.slice(1)) : CAT[v.cat]}${v.wheelchair === 'yes' ? ', wheelchair access' : ''}</small>${v.hours ? `<small>${hours(v.hours)}</small>` : ''}</span><span class="far">${dist(v.km)}</span></button></li>`).join('')}</ul>
-      <p class="mute">${r.venues.count > r.venues.list.length ? `${r.venues.list.length} of ${r.venues.count} shown. ` : ''}No ratings or prices yet, so check a place is open before you go.</p>`;
+    return `<h3>Places in ${esc(r.area.name)}</h3><ul class="venues">${r.venues.list.map(v => { const on = !!state.venue && state.venue.id === v.id, p = SHOTS.venues[v.name]; return `<li><button type="button" class="venue" data-v="${v.id}" aria-pressed="${on}">${shot(v)}<span><b>${esc(v.name)}</b><small>${v.cuisine ? esc(v.cuisine[0].toUpperCase() + v.cuisine.slice(1)) : CAT[v.cat]}${v.wheelchair === 'yes' ? ', wheelchair access' : ''}</small><small>${v.hours ? hours(v.hours) : 'Hours not listed'}</small></span><span class="far">${dist(v.km)}<span class="tick">${I.check}</span></span></button>
+      ${on ? `<div class="vlinks"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.name + ', ' + r.area.name + ', Mumbai')}">Ratings and photos on Google Maps${I.out}</a>${p ? `<span class="mute">Photo: ${esc(p[2] || 'Wikimedia Commons')}, <a target="_blank" rel="noopener" href="${esc(p[1])}">${esc(p[3])}</a></span>` : ''}</div>` : ''}</li>`; }).join('')}</ul>
+      <p class="mute">${r.venues.count > r.venues.list.length ? `Showing ${r.venues.list.length} of ${r.venues.count}. ` : ''}We don't have ratings or menu prices. Pick a place to check them on Google Maps.</p>`;
   }
   function compare() {
     const rows = [], seen = new Set(), add = (r, tag) => { const k = r.area.id; if (seen.has(k)) { rows.find(x => x.r.area.id === k).tags.push(tag); return; } seen.add(k); rows.push({ r, tags: [tag] }); };
     add(res.top[0], 'Our pick'); add(res.baselines.midpoint, 'Middle of the map'); add(res.baselines.fastest, 'Lowest total time');
     const longest = Math.min(...rows.map(x => x.r.m.longest));
-    return `<h3>Compared with simpler methods</h3><div class="tablewrap"><table><thead><tr><th>Method</th><th>Area</th><th>Longest trip</th><th>Total</th></tr></thead><tbody>${rows.map(({ r, tags }) => `<tr><th scope="row">${tags.join(', ')}</th><td>${esc(r.area.name)}</td><td>${r.m.longest === longest ? `<b>${r.m.longest} min</b>` : r.m.longest + ' min'}</td><td>${r.m.total} min</td></tr>`).join('')}</tbody></table></div>
-    <h3>Side by side</h3><div class="tablewrap"><table><thead><tr><th></th>${res.top.map(r => `<th>${esc(r.area.name)}</th>`).join('')}</tr></thead><tbody>${[['Longest trip', r => r.m.longest + ' min'], ['Average trip', r => Math.round(r.m.average) + ' min'], ['Shortest trip', r => r.m.shortest + ' min'], ['Fares, whole group one way', r => rs(r.m.totalFare)], ['Changes, whole group', r => r.m.changes], ['Walking, whole group', r => r.m.walkKm.toFixed(1) + ' km'], ['Matching places', r => r.venues.count]].map(([t, f]) => `<tr><th scope="row">${t}</th>${res.top.map(r => `<td>${f(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const side = [['Longest trip', r => r.m.longest, ' min'], ['Average trip', r => Math.round(r.m.average), ' min'], ['Shortest trip', r => r.m.shortest, ' min', 1], ['Fares, whole group one way', r => r.m.totalFare, '₹'], ['Changes, whole group', r => r.m.changes, ''], ['Walking, whole group', r => +r.m.walkKm.toFixed(1), ' km'], ['Matching places', r => r.venues.count, '', 1]];
+    return `<h3>Side by side</h3><div class="tablewrap"><table><thead><tr><th></th>${res.top.map(r => `<th>${esc(r.area.name)}</th>`).join('')}</tr></thead><tbody>${side.map(([t, f, u, plain]) => { const v = res.top.map(f), best = Math.min(...v), tie = v.every(x => x === best); return `<tr><th scope="row">${t}</th>${v.map(x => `<td class="${!plain && !tie && x === best ? 'best' : ''}">${u === '₹' ? rs(x) : x + u}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+    <h3>Compared with simpler methods</h3><div class="tablewrap"><table><thead><tr><th>Method</th><th>Area</th><th>Longest trip</th><th>Total</th></tr></thead><tbody>${rows.map(({ r, tags }) => `<tr><th scope="row">${tags.join(', ')}</th><td>${esc(r.area.name)}</td><td class="${r.m.longest === longest ? 'best' : ''}">${r.m.longest} min</td><td>${r.m.total} min</td></tr>`).join('')}</tbody></table></div>`;
   }
   function scoreNote(r) {
     const w = state.mode === 'custom' ? state.weights : MH.MODES[state.mode].weights, sum = Object.values(w).reduce((a, b) => a + b, 0), L2 = { ...LABEL, groupFare: 'Total group fare', comfort: 'Walking and changes' };
     return `<p class="mute">${r.compromise ? '' : `${esc(r.area.name)} scores ${r.score} out of 100. `}The score counts ${sum ? Object.entries(w).filter(([, v]) => v > 0).map(([k, v]) => `${L2[k].toLowerCase()} ${Math.round(v / sum * 100)}%`).join(', ') : 'nothing weighted, so ranked by total time'}. 100 would be the best area on every factor.</p>`;
   }
-  function render() {
-    const kept = remember();
-    const T = { time: 'travel time', budget: 'budget', walk: 'walking', changes: 'changes' };
+  function render(fresh) {
+    const kept = remember(), w = when(), R1 = $('#results');
+    $('#summary').innerHTML = `<span class="faces">${res.group.slice(0, 5).map(face).join('')}</span><span>${w.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, ${clock(w)}</span>`; $('#summary').setAttribute('aria-label', 'Edit plan');
+    const T = { time: 'travel time', budget: 'budget', walk: 'walking', changes: 'changes' }, n = res.group.length, count = ['', 'One', 'Two', 'Three'];
     if (!res.top.length) {
-      const names = [...new Set(res.skipped.unreachable.flatMap(u => u.who))];
-      $('#results').innerHTML = `<div class="note">${names.length ? `No route found for ${names.map(esc).join(' and ')}. Try allowing autos and taxis, or a longer walk.` : 'No area has a place for this activity. Try another one.'}</div>`; drawMap(res); return;
+      const names = [...new Set(res.skipped.unreachable.flatMap(u => u.who))]; stripKey = '';
+      R1.innerHTML = `<div id="r-head"><h2>No spot works yet</h2><p>${names.length ? `We couldn't find a route for ${names.map(esc).join(' and ')}. Try allowing autos and taxis, or a longer walk.` : 'No area has a place for this activity. Try another one.'}</p></div>`; drawMap(); return;
     }
-    let head = finalNote();
-    if (!res.feasible) head += `<div class="note">No area fits everyone's limits. These come closest. What gets in the way most:<ul>${res.conflicts.slice(0, 3).map(c => `<li>${esc(c.who)}'s ${T[c.type]} limit (${c.areas} of ${res.total} areas)</li>`).join('')}</ul></div>`;
-    else if (res.feasible < 3) head += `<div class="note">Only ${res.feasible} area${res.feasible > 1 ? 's fit' : ' fits'} everyone's limits. The rest are the closest compromises.</div>`;
-    $('#results').innerHTML = head + `<div class="tabs">${res.top.map((r, i) => `<button type="button" class="pick" data-i="${i}" aria-pressed="${i === state.area}"><b>${i + 1}. ${esc(r.area.name)}</b>${tally(r)}<small>${r.m.longest} min max${r.compromise ? ', over a limit' : ''}</small></button>`).join('')}</div>` + detail(res.top[state.area]); restore(kept);
-    drawMap(res, current().some(j => !j) ? null : current(), null);
+    if (!$('#r-detail')) { stripKey = ''; R1.innerHTML = '<div id="r-head"></div><div class="strip"></div><p class="credit"></p><div id="r-detail"></div>'; fresh = true; }
+    const cl = res.conflicts.slice(0, 3).map(c => `<li>${esc(c.who)}'s ${T[c.type]} limit (${c.areas} of ${res.total} areas)</li>`).join('');
+    $('#r-head').innerHTML = finalNote() + (!res.feasible ? `<h2>Nothing fits everyone yet</h2><p>These come closest. What gets in the way most:</p><div class="note"><ul>${cl}</ul></div>` : res.feasible < 3 ? `<h2>${count[res.feasible]} fair spot${res.feasible > 1 ? 's' : ''} for the ${n} of you</h2><p>The rest go over someone's limit, but come close.</p>` : `<h2>Three fair spots for the ${n} of you</h2>`);
+    // Photos stay in place between updates so choosing another area can glide open.
+    const key = JSON.stringify(res.top.map(r => [r.area.id, r.m.longest, r.compromise, room && votesFor(x => x.area === r.area.id).map(p => p.id)])), strip = $('.strip');
+    if (key !== stripKey) { stripKey = key; strip.innerHTML = res.top.map((r, i) => `<button type="button" class="pick" data-i="${i}" aria-label="${esc(r.area.name)}, longest trip ${r.m.longest} minutes${r.compromise ? ', over a limit' : ''}">${img(SHOTS.areas[r.area.id])}<span class="t">${r.m.longest} min<span> ${r.compromise ? 'max, over a limit' : 'at most'}</span></span>${tally(r)}<span class="cap"><i lang="mr">${esc((net.AREAS.find(a => a.id === r.area.id) || {}).mr || '')}</i>${esc(r.area.name)}</span><span class="side">${esc(r.area.name)}</span></button>`).join(''); }
+    [...strip.children].forEach((b, i) => b.setAttribute('aria-pressed', i === state.area));
+    const r = res.top[state.area], ph = SHOTS.areas[r.area.id]; $('.credit').innerHTML = ph ? `Photo: <a href="${esc(ph[1])}" target="_blank" rel="noopener">${esc(ph[2] || 'Wikimedia Commons')}, ${esc(ph[3])}</a>` : '';
+    const D = $('#r-detail'); D.classList.remove('swap'); D.innerHTML = detail(r); if (fresh) { void D.offsetWidth; D.classList.add('swap'); }
+    restore(kept); drawMap();
   }
   $('#results').addEventListener('click', e => {
     const a = e.target.closest('.pick'), v = e.target.closest('.venue'), s = e.target.closest('[data-share]');
     const b = e.target.closest('[data-vote],[data-final]');
     if (b) return act(b);
-    if (a) { choose(+a.dataset.i); document.querySelectorAll('.pick')[state.area].focus({ preventScroll: true }); }
-    if (v) { const id = +v.dataset.v, y = $('.panel').scrollTop; pickVenue(id); $('.panel').scrollTop = y; const b = document.querySelector(`[data-v="${id}"]`); if (b) b.focus({ preventScroll: true }); }
+    if (a) { choose(+a.dataset.i); }
+    if (v) { const id = +v.dataset.v, y = $('.col').scrollTop; pickVenue(id); $('.col').scrollTop = y; const b = document.querySelector(`[data-v="${id}"]`); if (b) b.focus({ preventScroll: true }); }
     if (s) { const text = planText(); if (s.dataset.share === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener'); else copy(text, 'Plan copied'); }
   });
+  for (const [ev, on] of [['mouseover', true], ['mouseout', false]]) $('#results').addEventListener(ev, e => { const b = e.target.closest('.venue'); if (!b || !hasMap) return; const v = res.top[state.area].venues.list.find(v => v.id === +b.dataset.v), m = [...document.querySelectorAll('.mk')].find(x => x.getAttribute('aria-label') === v.name); if (m) m.classList.toggle('hot', on); });
   // Starting points are left out on purpose: the plan is for the whole group chat.
   function planText() {
     const r = res.top[state.area], js = current(), w = when(), name = state.venue ? `${state.venue.name}, ${r.area.name}` : r.area.name, d = state.venue || r.area;
@@ -301,88 +336,88 @@
   }
   function show(v) {
     const first = !room, area = res && res.top && res.top[state.area] ? res.top[state.area].area.id : null, venue = state.venue && state.venue.id; room = v;
-    $('#join').hidden = true; document.body.classList.remove('joining');
+    $('#join').hidden = true; document.body.classList.remove('joining'); view = document.body.dataset.view = 'room';
     if (first) { state.people = [{ ...v.me }]; sent.me = JSON.stringify(details(state.people[0])); if (v.me.lat == null) open.add(v.me.id); renderPeople(); }
     if (first || !v.organiser || v.final) {
       for (const k of PLAN) $('#' + k).value = v.plan[k];
-      state.purpose = v.plan.purpose; state.hours = v.plan.hours; state.spend = v.plan.spend; state.mode = v.plan.mode; state.weights = { ...v.plan.weights }; renderModes(); sent.plan = JSON.stringify(planNow());
+      state.purpose = v.plan.purpose; state.hours = v.plan.hours; state.spend = v.plan.spend; state.mode = v.plan.mode; state.weights = { ...v.plan.weights }; syncPurpose(); renderModes(); sent.plan = JSON.stringify(planNow());
     }
     const lock = !v.organiser || !!v.final;
-    document.querySelectorAll(PLAN.map(k => '#' + k).join() + ',#mode,#sliders input').forEach(x => x.disabled = lock);
-    $('.plan').title = lock ? (v.final ? 'The plan is final' : 'Set by the organiser') : '';
+    document.querySelectorAll(PLAN.map(k => '#' + k).join() + ',#mode,#sliders input').forEach(x => x.disabled = lock); document.querySelectorAll('#purposes input').forEach(x => x.disabled = lock);
+    $('#locknote').hidden = !lock; $('#locknote').textContent = v.final ? 'This plan is final.' : 'The organiser sets the date, time and activity.';
     $('#who-actions').hidden = $('#clear').hidden = true;
     renderBar(); renderOthers();
     const ready = v.people.filter(p => p.ready).length;
-    if (!v.res) { res = null; state.venue = null; $('#results').innerHTML = `<p class="empty">${ready} of ${v.people.length} ${v.people.length === 1 ? 'person has' : 'people have'} added a start. The best areas show here once two have.</p>`; return drawMap(null); }
+    if (!v.res) { res = null; state.venue = null; $('#results').innerHTML = `<div class="empty"><h3>${ready ? 'One more to go' : 'Waiting for starting points'}</h3>${ready} of ${v.people.length} ${v.people.length === 1 ? 'person has' : 'people have'} added a start. Your spots appear here once two have.</div>`; return drawMap(); }
     res = { ...v.res, group: v.res.groupIds.map(id => v.people.find(p => p.id === id)) };
     const want = first && v.final ? v.final.area : area, i = res.top.findIndex(t => t.area.id === want); state.area = Math.max(0, i); state.venue = null;
     const vid = first && v.final ? v.final.venue : venue; if (i >= 0 && vid != null) state.venue = res.top[i].venues.list.find(x => x.id === vid) || null;
-    render();
+    render(first);
   }
   function renderBar() {
     const local = /^(localhost|127\.0\.0\.1)$/.test(new URL(link()).hostname);
     $('#roombar').hidden = false;
-    $('#roombar').innerHTML = `<div class="row-head"><h2>${esc(room.title)}</h2><button type="button" class="quiet" data-r="leave">Leave</button></div>
-      <p class="mute">Send this link to your friends. Opening it lets them join.</p><div class="linkbox"><input readonly value="${esc(link())}" aria-label="Invite link"><button type="button" class="solid" data-r="copy">Copy link</button><button type="button" class="line" data-r="wa">WhatsApp</button></div>
-      ${local ? '<p class="note">This link only opens on this computer. For friends on the same Wi-Fi, start the site with <b>node serve.cjs --lan</b>.</p>' : ''}`;
+    $('#roombar').innerHTML = `<div class="top"><h2>${esc(room.title)}</h2><button type="button" class="text" data-r="leave">Leave</button></div>
+      <p class="mute">Send this link. Anyone who opens it can join.</p><div class="linkbox"><input readonly value="${esc(link())}" aria-label="Invite link"><button type="button" class="solid" data-r="copy">Copy link</button><button type="button" class="line" data-r="wa">WhatsApp</button></div>
+      ${local ? '<p class="note plain">This link only opens on this computer. For friends on the same Wi-Fi, start the site with <b>node serve.cjs --lan</b>.</p>' : ''}`;
   }
   function renderOthers() {
     $('#others').hidden = false;
-    $('#others').innerHTML = room.people.filter(p => !p.me).map(p => `<li>${face(p)}<b>${esc(p.name)}</b><span class="mute">${!p.ready ? 'Has not added a start yet' : p.hidden ? 'Ready, start hidden' : 'From ' + esc(p.place)}</span>${room.organiser ? `<button type="button" class="quiet" data-r="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}</li>`).join('') || '<li class="mute">Nobody else has joined yet.</li>';
+    $('#others').innerHTML = room.people.filter(p => !p.me).map(p => `<li>${face(p)}<b>${esc(p.name)}</b><span class="mute">${!p.ready ? 'Has not added a start yet' : p.hidden ? 'Ready, start hidden' : 'From ' + esc(p.place)}</span>${room.organiser ? `<button type="button" class="text" data-r="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}</li>`).join('') || '<li class="mute">Nobody else has joined yet. Send them the link.</li>';
   }
   const votesFor = f => room.people.filter(p => p.vote && f(p.vote));
   const choiceName = c => { const t = res && res.top.find(t => t.area.id === c.area), v = t && c.venue != null && t.venues.list.find(v => v.id === c.venue), a = net.AREAS.find(a => a.id === c.area).name; return v ? `${v.name}, ${a}` : a; };
   function tally(r) { if (!room) return ''; const v = votesFor(x => x.area === r.area.id); return v.length ? `<span class="dots" title="Votes: ${v.map(p => esc(p.name)).join(', ')}">${v.map(p => `<i style="--c:${p.color}"></i>`).join('')}</span>` : ''; }
   function ballot(r) {
     if (!room) return '';
-    const v = votesFor(x => x.area === r.area.id), voters = v.length ? `<p class="mute">${v.length} vote${v.length > 1 ? 's' : ''}: ${v.map(p => esc(p.name)).join(', ')}</p>` : '';
+    const v = votesFor(x => x.area === r.area.id), voters = v.length ? `<p class="mute voters">${v.length} vote${v.length > 1 ? 's' : ''}: ${v.map(p => esc(p.name)).join(', ')}</p>` : '';
     const c = { area: r.area.id, venue: state.venue ? state.venue.id : null }, same = x => x && x.area === c.area && x.venue === c.venue, name = esc(state.venue ? state.venue.name : r.area.name), mine = room.people.find(p => p.me).vote;
-    if (room.final) return voters + (room.organiser ? '<div class="actions ballot"><button type="button" class="line" data-final="open">Reopen voting</button></div>' : '');
-    return `${voters}<div class="actions ballot"><button type="button" class="${same(mine) ? 'line' : 'solid'}" data-vote="${same(mine) ? 'off' : 'on'}">${same(mine) ? 'Remove my vote' : (mine ? 'Move my vote to ' : 'Vote for ') + name}</button>${room.organiser ? `<button type="button" class="line" data-final="set">Make ${name} final</button>` : ''}</div>`;
+    if (room.final) return voters + (room.organiser ? '<div class="row ballot"><button type="button" class="line" data-final="open">Reopen voting</button></div>' : '');
+    return `${voters}<div class="row ballot"><button type="button" class="${same(mine) ? 'line' : 'solid'}" data-vote="${same(mine) ? 'off' : 'on'}">${same(mine) ? 'Remove my vote' : (mine ? 'Move my vote to ' : 'Vote for ') + name}</button>${room.organiser ? `<button type="button" class="line" data-final="set">Make ${name} final</button>` : ''}</div>`;
   }
   function finalNote() { return room && room.final ? `<div class="final"><b>It's decided: ${esc(choiceName(room.final))}</b><span>${when().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clock(when())}. Your directions are below.</span></div>` : ''; }
   async function act(b) {
     const c = { area: res.top[state.area].area.id, venue: state.venue ? state.venue.id : null };
     try { if (b.dataset.vote) await R.put(room.code, 'vote', { choice: b.dataset.vote === 'on' ? c : null }); else await R.put(room.code, 'final', { choice: b.dataset.final === 'set' ? c : null }); await refresh(); } catch (e) { toast(e.message); }
   }
+  function ask(title, text, yes) { const d = $('#ask'); d.querySelector('h2').textContent = title; d.querySelector('p').textContent = text; d.querySelector('.solid').textContent = yes; d.returnValue = ''; d.showModal(); return new Promise(ok => { d.onclose = () => ok(d.returnValue === 'yes'); d.querySelectorAll('button').forEach(b => b.onclick = () => d.close(b.value)); }); }
   async function roomClick(e) {
     const b = e.target.closest('[data-r]'); if (!b) return; const a = b.dataset.r;
     if (a === 'copy') copy(link(), 'Link copied');
     if (a === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(`Join "${room.title}" on MeetHalfway. Add where you're coming from and vote on where we meet: ${link()}`), '_blank', 'noopener');
-    if (a === 'leave' && confirm('Leave this room? Your details and vote will be removed.')) { try { await R.remove(room.code, 'me'); location.href = '/'; } catch (x) { toast(x.message); } }
-    if (a === 'kick' && confirm('Remove this person from the room?')) { try { await R.remove(room.code, b.dataset.id); } catch (x) { toast(x.message); } }
+    if (a === 'leave' && await ask('Leave this room?', 'Your starting point and vote will be removed.', 'Leave')) { try { await R.remove(room.code, 'me'); location.href = '/'; } catch (x) { toast(x.message); } }
+    if (a === 'kick' && await ask('Remove this person?', 'Their starting point and vote go too. They can join again with the link.', 'Remove')) { try { await R.remove(room.code, b.dataset.id); } catch (x) { toast(x.message); } }
   }
   $('#roombar').addEventListener('click', roomClick); $('#others').addEventListener('click', roomClick);
-  function gone(msg) { room = null; document.body.classList.add('joining'); $('#join').hidden = false; $('#join').innerHTML = `<h2>Could not open this room</h2><p>${esc(msg)}.</p><p><a href="/">Plan a new meetup</a></p>`; }
+  function gone(msg) { room = null; document.body.classList.add('joining'); $('#join').hidden = false; $('#join').innerHTML = `<h2>We couldn't open this room</h2><p>${esc(msg)}.</p><p style="margin-top:20px"><a class="solid" href="/">Plan a new meetup</a></p>`; }
   function joinScreen(v) {
     if (document.body.classList.contains('joining') && $('#join form')) return;
-    document.body.classList.add('joining'); $('#join').hidden = false; const d = new Date(v.plan.date + 'T' + v.plan.time); drawMap(null);
+    document.body.classList.add('joining'); $('#join').hidden = false; const d = new Date(v.plan.date + 'T' + v.plan.time); drawMap();
     $('#join').innerHTML = `<h2>You're invited to ${esc(v.title)}</h2><p>${d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clock(d)}. ${MH.PURPOSES[v.plan.purpose].label}.</p><p class="mute">Already in: ${v.names.map(esc).join(', ')}</p>
       ${v.full ? '<p class="note">This room is full.</p>' : `<form><label>Your name<input name="who" maxlength="24" required autocomplete="given-name"></label><p class="err" role="alert"></p><button class="solid">Join</button></form><p class="mute">Next you add where you're coming from. Your start and route stay hidden from the group unless you choose to show them.</p>`}`;
     const f = $('#join form'); if (f) f.onsubmit = async e => { e.preventDefault(); f.querySelector('button').disabled = true; try { await R.join(code, { name: f.who.value }); await refresh(); } catch (x) { f.querySelector('.err').textContent = x.message; f.querySelector('button').disabled = false; } };
   }
-  const dlg = $('#create'), form = dlg.querySelector('form'); let sample = true;
-  $('#invite').onclick = () => { if (!sample) form.who.value = state.people[0] ? state.people[0].name : ''; form.querySelector('.err').textContent = ''; dlg.showModal(); };
+  const dlg = $('#create'), form = dlg.querySelector('form'); let sample = false;
+  $('#invite').onclick = () => { form.who.value = ''; if (!sample) form.who.value = state.people[0] ? state.people[0].name : ''; form.querySelector('.err').textContent = ''; dlg.showModal(); };
   dlg.querySelector('[data-close]').onclick = () => dlg.close();
   form.onsubmit = async e => { e.preventDefault(); const go = form.querySelector('.solid'); go.disabled = true;
     try { const c = await R.create({ name: form.who.value, title: form.title.value, plan: planNow(), details: sample || !state.people[0] ? {} : details(state.people[0]) }); location.href = '/?room=' + c; }
     catch (x) { form.querySelector('.err').textContent = x.message; go.disabled = false; } };
-  $('#clear').addEventListener('click', () => { sample = false; });
+
 
   // ---------- theme, sources, start ----------
   let saved = null; try { saved = localStorage.getItem('mh-look'); } catch {}
-  function theme(t) { document.documentElement.dataset.theme = t; const b = $('#theme'); b.innerHTML = t === 'dark' ? I.sun : I.moon; b.title = t === 'dark' ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-label', b.title); setTiles(); }
+  function theme(t) { document.documentElement.dataset.theme = t; const b = $('#theme'); b.innerHTML = t === 'dark' ? I.sun : I.moon; b.title = t === 'dark' ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-label', b.title); document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#131411' : '#F7F5F0'; if (hasMap) M.theme(t); }
   $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; theme(t); try { localStorage.setItem('mh-look', t); } catch {} };
   const K = { sourced: 'From a source', estimate: 'Estimated', unavailable: 'Not available' };
-  $('#sources').innerHTML = `<details class="more"><summary>Where the numbers come from${I.down}</summary><ul>${net.SOURCES.map(s => `<li><b>${s.what}.</b> ${K[s.kind]}: ${s.url ? `<a href="${s.url}" target="_blank" rel="noopener">${s.note}</a>` : s.note}</li>`).join('')}</ul><p class="mute">Map data collected ${osm.built}.</p></details>`;
+  $('#sources').innerHTML = `<details class="more"><summary>Where the numbers come from${I.down}</summary><ul>${net.SOURCES.map(s => `<li><b>${s.what}.</b> ${K[s.kind]}: ${s.url ? `<a href="${s.url}" target="_blank" rel="noopener">${s.note}</a>` : s.note}</li>`).join('')}</ul><p class="mute">Map data collected ${osm.built}. Area photos from Wikimedia Commons.</p></details>`;
   theme(saved === 'dark' ? 'dark' : 'light');
   renderModes();
   if (code) {
     state.people = []; // no sample group in a shared room
-    document.body.classList.add('joining');
+    document.body.classList.add('joining'); $('#join').hidden = false; $('#join').innerHTML = '<span class="sr" role="status">Opening the room</span><div class="bone" style="height:96px"></div><div class="bone" style="width:70%"></div><div class="bone" style="width:45%"></div>';
     R.info().then(i => { lanUrl = i.lanUrl; if (room) renderBar(); }, () => {});
     stream = R.listen(code, v => { if (!room || v > room.version) refresh(); });
     refresh();
-  } else { renderPeople(); update(); }
-  if (hasMap) new ResizeObserver(() => map.invalidateSize()).observe($('#map'));
+  } else { history.replaceState(null, ''); blank(); renderPeople(); update(); }
 })();

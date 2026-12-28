@@ -8,7 +8,7 @@ Finds the fairest areas in Mumbai for a group to meet, with each person's route,
 
 Open http://localhost:5173. Needs Node 22.13 or newer and an internet connection for the map. There is nothing to install: SQLite is built into Node.
 Node prints "SQLite is an experimental feature" when it starts. That is expected.
-Use the server rather than opening `index.html` directly, because OpenStreetMap may refuse map tiles to `file://` pages.
+Use the server rather than opening `index.html` directly, because shared rooms and some map requests need a real address.
 
     node --test test/*.test.cjs          # tests
     node tools/build-data.cjs            # refresh stations and venues from OpenStreetMap
@@ -76,5 +76,8 @@ Starts can be anywhere in the wider region (Virar, Kalyan, Panvel). Meeting area
 - `server/db.cjs`, `server/schema.sql` the SQLite database
 - `js/room.js` talks to the server
 - `js/app.js`, `css/style.css`, `index.html` the page
+- `js/map.js` the map: own style, animated routes, markers
+- `js/icons.js` the icon set
+- `js/data/photos.js` real photos from Wikimedia Commons with authors and licences. A venue only gets a photo when OpenStreetMap links that exact place to one
 
-Map data (c) OpenStreetMap contributors, ODbL.
+Map data (c) OpenStreetMap contributors, ODbL. Map tiles by OpenFreeMap and OpenMapTiles, drawn with MapLibre. Photos: authors and licences are shown beside each photo.
