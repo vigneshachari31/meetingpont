@@ -1,6 +1,8 @@
 .git
 .claude
 data
+!shared/data/
+!shared/data/**
 node_modules
 test
 docs
