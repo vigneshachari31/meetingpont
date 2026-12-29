@@ -25,15 +25,18 @@ About 5 minutes. Lines in quotes are suggestions; say them your own way.
 
 > "The lowest total time puts everyone in Borivali. That suits three people, but Meera travels 116 minutes. The middle of the map ignores the railway lines, so it's worse for the group. Ours adds 43 minutes in total and takes 41 off the longest trip."
 
-**3. The trade-off (60 seconds).** Click the second photo, Bandra Kurla Complex. Open the **Most balanced** menu at the top, choose **My own mix** and drag **Highest fare** to 0. BKC moves to first.
-> "BKC is actually faster: 71 minutes at most, against 75. But someone pays ₹64 one way instead of ₹15, because it needs an auto. Our default counts cost, so Matunga wins. If your group doesn't mind the fare, the answer changes, and you can see why."
+**3. The trade-off (60 seconds).** Open the **Most balanced** menu at the top, choose **My own mix** and drag **Highest fare** to 0. Bandra Kurla Complex (BKC) appears in first place.
+> "BKC is actually faster: 73 minutes at most, against 75. But someone pays ₹81 one way instead of ₹15, because it needs an auto. Our default counts cost, so Matunga wins. If your group doesn't mind the fare, the answer changes, and you can see why."
 
 Go back to **Most balanced**.
 
-**4. Honest failure (30 seconds).** Click the back arrow, click the train icons at the end of Meera's row, set her longest trip to **60** and click **Find our spot**.
-> "Now nothing fits. It says so, names the limit that blocks it, and shows the closest compromises, instead of pretending."
+**4. Limits, and honest failure (45 seconds).** Click the back arrow, click the train icons at the end of Meera's row, set her longest trip to **60** and click **Find our spot**.
+> "Meera now has a hard limit of 60 minutes, so the answer moves to Nerul, on her side of the city."
 
-Go back, set it to **120** and click **Find our spot** again.
+Go back, set Aarav's longest trip to **60** too, and click **Find our spot**.
+> "Now nothing fits. It says so, names the limits that block it, and shows the closest compromises, instead of pretending."
+
+Go back, set both to **120** and click **Find our spot** again.
 
 **5. Directions (30 seconds).** Under "How everyone gets there", click **Meera**.
 > "Harbour Line to Kurla, change to the Central slow, get off at Matunga. She leaves at 1:40 to arrive by 2:55."
@@ -64,22 +67,22 @@ Every value goes in through a prepared statement, never joined into the SQL text
 They don't change while the site runs, and the page needs them in the browser to plan without a room.
 
 **Why isn't BKC first, if it's faster on both counts?**
-Cost. The default is 50% longest trip, 30% average trip, 20% highest fare. BKC's highest fare is ₹64, Matunga's is ₹15.
+Cost. The default is 50% longest trip, 30% average trip, 20% highest fare. BKC's highest fare is ₹81, Matunga's is ₹15.
 
 **Why those weights?**
-They're a design choice, not a law. Longest trip gets the most because the aim is to protect the worst-off person. I tested all 66 mixes of the three factors in 10% steps on the sample group: Matunga won 31, BKC 17, Borivali 10, Goregaon 6 and Dadar 2. So the weights do matter, which is why the user can change them.
+They're a design choice, not a law. Longest trip gets the most because the aim is to protect the worst-off person. I tested all 66 mixes of the three factors in 10% steps on the sample group: Matunga won 41, BKC 9, Borivali 8, Goregaon 5 and Dadar 3. So the weights do matter, which is why the user can change them.
 
 **Why not make everyone's time equal?**
 Equal can be worse for everyone. 80/80/80 minutes is equal, but 30/40/50 is better for all three.
 
 **Which algorithm do you use?**
-Dijkstra, on a graph of 224 platforms from 161 stations and 14 service patterns. Each station and line pair is its own node, so changing trains costs walking and waiting time. Fast and slow trains are separate patterns.
+Dijkstra, on a graph of 322 platforms from 211 stations and 22 service patterns. Each station and line pair is its own node, so changing trains costs walking and waiting time. Fast and slow trains are separate patterns.
 
 **Why Dijkstra and not A\*?**
-A\* aims at one destination. Dijkstra gives the cost from one person to every station in one run, and we then compare 22 areas.
+A\* aims at one destination. Dijkstra gives the cost from one person to every station in one run, and we then compare 28 areas.
 
 **How fast is it?**
-About 8 ms for four people on my laptop. The simple version of Dijkstra is O(V²), which is fine for 224 nodes. A whole-India version would need a priority queue.
+About 40 ms for four people on my laptop. The simple version of Dijkstra is O(V²), which is fine for 322 nodes. A whole-India version would need a priority queue.
 
 **Is it only the shortest time?**
 No. When choosing a route it also counts ₹3 as worth one minute and adds 4 minutes per vehicle boarded. Those are assumptions, and they are never shown as travel time.
@@ -87,14 +90,17 @@ No. When choosing a route it also counts ₹3 as worth one minute and adds 4 min
 **Where does the data come from?**
 Stations and venues: OpenStreetMap. Auto and taxi fares: the September 2026 rates. Train and metro fares: bands fitted to unofficial guides, because I could not find an official table.
 
+**How accurate are the fares?**
+Auto and taxi fares use the September 2026 meter rates on real road distances from OSRM, which runs on OpenStreetMap data. On 4,948 separate trips, the typical difference from the meter fare for the real road distance was about ₹6. That is a check against map distances, not against paid rides. Traffic waiting, tolls, the night charge and app prices like Uber and Ola are not included.
+
 **How accurate are the times?**
 They're modelled from distance, number of stops and typical frequency, not a timetable. The modelled line lengths are close to published ones, for example 11.0 km against 11.4 for Metro Line 1. I have not checked them against real journeys.
 
 **Does it handle traffic?**
 Only roughly. Road speed drops at weekday peak hours. There's no live traffic, and train times don't change at peak.
 
-**Why only 22 areas?**
-I picked known meeting areas, so every result is a place people would go. The cost is that a good spot outside the list is never suggested.
+**Why only 28 areas?**
+I picked known meeting areas, 22 in Mumbai plus Thane, Vashi, Nerul, Belapur, Kharghar and Panvel, so every result is a place people would go. The cost is that a good spot outside the list is never suggested.
 
 **What does a score of 87 mean?**
 It compares areas within this one group. 100 would be the best on every factor. Don't compare scores between groups.
@@ -103,7 +109,7 @@ It compares areas within this one group. 100 would be the best on every factor. 
 Other browsers never receive the location or route, and a test checks this. They do see travel time and fare, which hint at distance. The server also stores starts unencrypted, so a public version would need better protection.
 
 **How did you test it?**
-26 automated tests. They cover journeys, fares, limits, each ranking mode, voting, permissions, privacy and the database.
+30 automated tests. They cover journeys, outer stations, short auto distances, page security, fares, limits, each ranking mode, voting, permissions, privacy and the database.
 
 **Why no BEST buses?**
 I had no reliable route and schedule data, and I didn't want to make it up. The site lists buses as not available.

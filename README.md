@@ -1,6 +1,6 @@
 # MeetHalfway Mumbai
 
-Finds the fairest areas in Mumbai for a group to meet, with each person's route, time and fare.
+Finds the fairest areas in Mumbai, Thane and Navi Mumbai for a group to meet, with each person's route, time and fare.
 
 ## Run it
 
@@ -44,7 +44,7 @@ Stations, venues and lines are not in the database: they are fixed data files, b
 
 1. Each platform (station + line) is a node. Riding, changing and waiting all cost time.
 2. Dijkstra runs from each person's start, using only the transport they allow, with walking or auto/taxi at either end.
-3. For each of 22 areas, every person gets their best door-to-door trip within their limits.
+3. For each of 28 areas, every person gets their best door-to-door trip within their limits.
 4. Areas that break a limit (time, budget, walking, changes) are dropped. If fewer than 3 are left, the closest compromises are shown and labelled.
 5. The rest are scored. Each factor is scaled 0 to 1 across the areas, and lower is better.
    Most balanced = 0.5 x longest trip + 0.3 x average trip + 0.2 x highest fare.
@@ -61,16 +61,17 @@ The sample group (Borivali, Malad, Andheri, Panvel) shows why this matters:
 
 ## What is real and what is estimated
 
-- **Sourced:** station and venue locations and opening hours (OpenStreetMap), auto and taxi fares (MMRTA, 1 Sep 2026).
+- **Sourced:** station and venue locations and opening hours (OpenStreetMap), auto and taxi rates (MMRTA, 1 Sep 2026), road distances (OSRM on OpenStreetMap data).
 - **Estimated:** train and metro times (modelled from distance, stops and assumed frequency), train and metro fares (bands fitted to unofficial guides), road times (no live traffic), car and two-wheeler running costs. Wadala Road and Kopar Khairane positions are approximate.
 - **Not included:** BEST buses, monorail, live delays, last trains, ratings, venue prices, weather, AI assistant.
 
-Starts can be anywhere in the wider region (Virar, Kalyan, Panvel). Meeting areas are inside Mumbai.
+Starts can be anywhere in the wider region, as far as Dahanu Road, Kasara, Khopoli, Uran and Panvel. Trains on those outer lines use rough frequencies, and Gavan's position is approximate. Meeting areas are in Mumbai, Thane and Navi Mumbai.
 
 ## Files
 
 - `js/engine.js` routing and ranking, no browser code
 - `js/data/network.js` lines, frequencies, fares, areas, sources
+- `js/data/roads.js` generated driving distances, used for auto, taxi and car trips
 - `js/data/osm.js` generated stations, venues, places
 - `serve.cjs`, `server/rooms.cjs` the server, room rules and privacy
 - `server/db.cjs`, `server/schema.sql` the SQLite database

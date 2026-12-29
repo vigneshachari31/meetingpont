@@ -2,7 +2,7 @@
  * Ranking runs here, not in the browser, so nobody receives another person's start. */
 const crypto = require('crypto'), { openDb } = require('./db.cjs');
 const MH = require('../js/engine.js'), net = require('../js/data/network.js'), osm = require('../js/data/osm.js');
-const E = MH.createEngine(net, osm);
+const E = MH.createEngine(net, osm, require('../js/data/roads.js'));
 
 const COLORS = ['#2F6FED', '#D9531E', '#1B8F63', '#A83BB8', '#8A6A00', '#0088A0', '#CC2F63', '#5F6E22'];
 const MAX_PEOPLE = COLORS.length, MAX_ROOMS = 500, KEEP_MS = 30 * 864e5;
@@ -15,7 +15,7 @@ const text = (v, max) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().s
 const num = (v, lo, hi, d) => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
 
 function cleanPlan(p = {}, old = {}) {
-  const o = { date: '', time: '15:00', purpose: 'hangout', hours: 3, spend: 300, mode: 'balanced', weights: MH.MODES.balanced.weights, ...old };
+  p = p || {}; const o = { date: '', time: '15:00', purpose: 'hangout', hours: 3, spend: 300, mode: 'balanced', weights: MH.MODES.balanced.weights, ...old };
   const date = /^\d{4}-\d\d-\d\d$/.test(p.date) && !isNaN(new Date(p.date)) ? p.date : o.date;
   const w = {}; for (const k of ['longest', 'average', 'fare', 'comfort']) w[k] = num(p.weights?.[k], 0, 1, o.weights[k] || 0);
   return {
@@ -25,11 +25,11 @@ function cleanPlan(p = {}, old = {}) {
   };
 }
 function cleanDetails(p = {}, old) {
-  const o = old || { ...MH.DEFAULTS, place: '', lat: null, lon: null, hidden: true }, modes = {};
+  p = p || {}; const o = old || { ...MH.DEFAULTS, place: '', lat: null, lon: null, hidden: true }, modes = {};
   for (const k in MH.DEFAULTS.modes) modes[k] = typeof p.modes?.[k] === 'boolean' ? p.modes[k] : o.modes[k];
   let { place, lat, lon } = o;
   if (p.lat != null || p.lon != null) {
-    if (!(typeof p.lat === 'number' && typeof p.lon === 'number' && p.lat > 18.7 && p.lat < 19.6 && p.lon > 72.6 && p.lon < 73.4)) throw new Oops(400, 'That start is outside the Mumbai region');
+    if (!(typeof p.lat === 'number' && typeof p.lon === 'number' && p.lat > 18.7 && p.lat < 20.1 && p.lon > 72.6 && p.lon < 73.6)) throw new Oops(400, 'That start is outside the Mumbai region');
     lat = p.lat; lon = p.lon; place = text(p.place, 80) || 'Pinned spot';
   }
   return { place, lat, lon, modes, hidden: typeof p.hidden === 'boolean' ? p.hidden : o.hidden, maxTime: num(p.maxTime, 10, 240, o.maxTime), budget: num(p.budget, 0, 1e6, o.budget), maxWalk: num(p.maxWalk, 0.2, 5, o.maxWalk), maxChanges: num(p.maxChanges, 0, 6, o.maxChanges) };

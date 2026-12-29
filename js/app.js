@@ -1,5 +1,5 @@
 (function () {
-  const net = window.MH_NET, osm = window.MH_OSM, I = window.MH_ICONS, SHOTS = window.MH_PHOTOS, E = MH.createEngine(net, osm);
+  const net = window.MH_NET, osm = window.MH_OSM, I = window.MH_ICONS, SHOTS = window.MH_PHOTOS, E = MH.createEngine(net, osm, window.MH_ROADS);
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const COLORS = ['#2F6FED', '#D9531E', '#1B8F63', '#A83BB8', '#8A6A00', '#0088A0', '#CC2F63', '#5F6E22'];
@@ -12,20 +12,48 @@
   // Official line colours, calmed down so they sit together. Anything new falls back to its own colour.
   const CALM = { '#C8102E': '#C2584C', '#7A5230': '#8C6A4F', '#0B7A4B': '#3F8265', '#0091B3': '#3B87A0', '#1565C0': '#4B73B0', '#D99A00': '#B98A2C', '#D7263D': '#B9566A', '#00A19B': '#35908B' }, calm = c => CALM[c] || c;
   // A real photo, or nothing. The tile behind it shows an icon, so a missing photo still looks finished.
-  const img = (p, lazy) => p ? `<img src="${esc(p[0])}" alt="" ${lazy ? 'loading="lazy"' : ''} onload="this.classList.add('in')" onerror="this.remove()">` : '';
+  const img = (p, lazy) => p ? `<img src="${esc(p[0])}" alt="" ${lazy ? 'loading="lazy"' : ''}>` : '';
+  // Load and error do not bubble, so listen on the way down. Inline handlers are blocked by the page's safety rules.
+  document.addEventListener('load', e => { if (e.target.tagName === 'IMG') e.target.classList.add('in'); }, true);
+  document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
   const shot = v => `<span class="shot">${I[v.cat] || I.pin}${img(SHOTS.venues[v.name], true)}</span>`;
   const small = matchMedia('(max-width:860px)');
   let view = 'plan';
 
   // ---------- searchable places ----------
+  // Old names and other spellings people type.
+  const ALSO = { CSMT: 'CST VT Victoria Terminus Mumbai CST', Prabhadevi: 'Elphinstone Road', 'Bhivandi Road': 'Bhiwandi', Ambarnath: 'Ambernath', 'Uran City': 'Uran', 'Kharbhav': 'Kharbao', 'Baman-Dongri': 'Bamandongri', Ranjanpada: 'Shemtikhar', 'Kelve Road': 'Kelva', Juichandra: 'Juchandra' };
+  const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’.]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const INDEX = [
     ...E.stations.map(s => ({ n: s.name, k: s.mode === 'metro' ? 'Metro station' : 'Railway station', i: s.mode === 'metro' ? 'metro' : 'rail', lat: s.lat, lon: s.lon, w: 0 })),
     ...osm.places.map(p => ({ n: p[0], k: p[1], lat: p[2], lon: p[3], w: p[1] === 'Area' ? 1 : 2 })),
     ...osm.venues.map(v => ({ n: v[0], k: CAT[v[1]], i: v[1], lat: v[2], lon: v[3], w: 3 })),
-  ].map(p => ({ ...p, l: p.n.toLowerCase() }));
+    { n: 'Lokmanya Tilak Terminus (LTT)', k: 'Railway terminus', i: 'rail', lat: 19.0695, lon: 72.8920, w: 1 },
+    { n: 'Bandra Terminus', k: 'Railway terminus', i: 'rail', lat: 19.0627, lon: 72.8413, w: 1 },
+  ].map(p => ({ ...p, l: plain(p.n + ' ' + (ALSO[p.n] || '')) })).map(p => ({ ...p, t: p.l.split(' '), c: p.l.replace(/ /g, '') }));
+  // Letters that must change to turn a into b. Two swapped neighbours count as one mistake.
+  function typos(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return 9;
+    let p2, p = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const r = [i];
+      for (let j = 1; j <= b.length; j++) {
+        r[j] = Math.min(p[j] + 1, r[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) r[j] = Math.min(r[j], p2[j - 2] + 1);
+      }
+      p2 = p; p = r;
+    }
+    return p[b.length];
+  }
+  const near = (q, p) => { const max = q.length >= 7 ? 2 : q.length >= 4 ? 1 : 0; return Math.min(9, ...p.t.map(w => Math.min(typos(q, w, max), w.length > q.length ? typos(q, w.slice(0, q.length), max) : 9))) <= max; };
   function find(q) {
-    q = q.trim().toLowerCase(); if (!q) return [];
-    return INDEX.filter(p => p.l.includes(q)).sort((a, b) => (a.l.startsWith(q) ? 0 : 4) + a.w - (b.l.startsWith(q) ? 0 : 4) - b.w || a.l.length - b.l.length).slice(0, 8);
+    q = plain(q); if (!q) return []; const words = q.split(' '), c = q.replace(/ /g, '');
+    const rank = list => list.sort((a, b) => (a.c.startsWith(c) ? 0 : 4) + a.w - (b.c.startsWith(c) ? 0 : 4) - b.w || a.l.length - b.l.length).slice(0, 8);
+    const exact = INDEX.filter(p => p.c.includes(c) || words.every(w => p.l.includes(w)));
+    if (exact.length) return rank(exact);
+    // Nothing spelled that way, so allow a mistake or two: "goregoan" finds Goregaon.
+    const score = p => typos(c, p.c.slice(0, c.length), 3) + p.w / 4;
+    return INDEX.filter(p => words.every(w => p.l.includes(w) || near(w, p))).map(p => [score(p), p]).sort((a, b) => a[0] - b[0] || a[1].l.length - b[1].l.length).slice(0, 8).map(x => x[1]);
   }
 
   // ---------- state ----------
@@ -291,13 +319,25 @@
     if (b) return act(b);
     if (a) { choose(+a.dataset.i); }
     if (v) { const id = +v.dataset.v, y = $('.col').scrollTop; pickVenue(id); $('.col').scrollTop = y; const b = document.querySelector(`[data-v="${id}"]`); if (b) b.focus({ preventScroll: true }); }
-    if (s) { const text = planText(); if (s.dataset.share === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener'); else copy(text, 'Plan copied'); }
+    if (s) { const text = planText(s.dataset.share === 'wa'); if (s.dataset.share === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener'); else copy(text, 'Plan copied'); }
   });
   for (const [ev, on] of [['mouseover', true], ['mouseout', false]]) $('#results').addEventListener(ev, e => { const b = e.target.closest('.venue'); if (!b || !hasMap) return; const v = res.top[state.area].venues.list.find(v => v.id === +b.dataset.v), m = [...document.querySelectorAll('.mk')].find(x => x.getAttribute('aria-label') === v.name); if (m) m.classList.toggle('hot', on); });
-  // Starting points are left out on purpose: the plan is for the whole group chat.
-  function planText() {
-    const r = res.top[state.area], js = current(), w = when(), name = state.venue ? `${state.venue.name}, ${r.area.name}` : r.area.name, d = state.venue || r.area;
-    return [`Meeting at ${name}`, `${w.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clock(w)}`, '', ...js.map((j, i) => j ? `${res.group[i].name}: leave ${clock(E.times(j, w).leave)}, about ${j.min} min, ${rs(j.fare)}${j.hidden ? '' : ` (${routeName(j)})`}` : `${res.group[i].name}: no route found`), '', `Map: https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}`, 'Times and fares are estimates. Planned with MeetHalfway.'].join('\n');
+  // One line of directions for the message. The first station is never named, because it gives away where someone starts.
+  function way(j, dest) {
+    const rides = j.legs.some(l => l.type === 'ride'), out = [], at = x => x.name + (x.line.mode === 'metro' ? ' metro' : '');
+    j.legs.forEach((l, i) => {
+      if (l.type === 'ride') return out.push(`${l.line.name}${/Fast|Slow/.test(l.line.service) ? ' ' + l.line.service.toLowerCase() : ''} to ${at(l.to)}`);
+      if (l.min < 1 || (l.change && l.from.key === l.to.key)) return;
+      const how = l.type === 'walk' ? 'walk' : l.label.toLowerCase();
+      out.push(l.change ? `walk across to ${at(l.to)}` : rides && i === 0 ? `${how} to the station` : `${how} to ${dest} (${dist(l.km)})`);
+    });
+    const t = out.join(', then '); return t && t[0].toUpperCase() + t.slice(1);
+  }
+  // Starting points are left out on purpose: the plan is for the whole group chat. WhatsApp shows *text* as bold.
+  function planText(wa) {
+    const r = res.top[state.area], js = current(), w = when(), name = state.venue ? `${state.venue.name}, ${r.area.name}` : r.area.name, d = state.venue || r.area, b = x => wa ? `*${x.replace(/\*/g, '')}*` : x;
+    const row = (j, i) => { const n = b(res.group[i].name + ':'); if (!j) return `${n} no route found`; const go = j.hidden ? '' : way(j, d.name); return `${n} leave ${clock(E.times(j, w).leave)}, about ${j.min} min, ${rs(j.fare)}${go ? '\n' + go : ''}`; };
+    return [b(`Meeting at ${name}`), `${w.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clock(w)}`, js.map(row).join('\n\n'), `Map: https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}\nTimes and fares are estimates. Planned with MeetHalfway.`].join('\n\n').replace('\n\n', '\n');
   }
   let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2600); }
 

@@ -96,3 +96,15 @@ test('odd names are stored as plain text, not run as SQL', async () => {
   const v = (await call('GET', `rooms/${a.code}`, a.token)).body; assert.equal(v.me.name, "x'); DROP TABLE votes;--");
   assert.equal((await call('PUT', `rooms/${a.code}/vote`, a.token, { choice: { area: 'dadar' } })).status, 200);
 });
+test('pages carry the browser safety headers and private files stay private', async () => {
+  const h = (await fetch(base + '/')).headers, csp = h.get('content-security-policy');
+  assert.ok(csp.includes("default-src 'none'") && csp.includes("frame-ancestors 'none'") && !/script-src[^;]*unsafe/.test(csp)); assert.equal(h.get('x-content-type-options'), 'nosniff');
+  for (const f of ['/', '/js/app.js', '/js/map.js']) assert.ok(!/<[a-z][^<>]*\son[a-z]+="/.test(await (await fetch(base + f)).text()), 'inline handlers would be blocked: ' + f);
+  for (const f of ['/data/meethalfway.db', '/serve.cjs', '/server/db.cjs', '/.git/config', '/js/%2e%2e/serve.cjs']) assert.equal((await fetch(base + f)).status, 404, f);
+});
+test('bad input gets a clear answer, and flooding is stopped', async () => {
+  assert.equal((await call('POST', 'rooms', null, { name: 'A', plan: null, details: null })).status, 201);
+  const s = createServer({ file: path.join(path.dirname(file), 'limit.db'), limits: { create: [2, 6e4], join: [9, 6e4], other: [99, 6e4], tabs: 1 } }); await new Promise(r => s.listen(0, '127.0.0.1', r));
+  const make = () => fetch(`http://127.0.0.1:${s.address().port}/api/rooms`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"A"}' }).then(r => r.status);
+  assert.deepEqual([await make(), await make(), await make()], [201, 201, 429]); s.closeAllConnections(); s.close(); s.rooms.close();
+});

@@ -34,7 +34,7 @@
     sights:   { label: 'Sightseeing', cats: ['sight'] },
   };
 
-  function createEngine(net, osm) {
+  function createEngine(net, osm, roads) {
     const lines = net.LINES, nodes = [], adj = [];
     const lineById = Object.fromEntries(lines.map(l => [l.id, l]));
     for (const l of lines) l.stops.forEach((s, i) => {
@@ -66,8 +66,55 @@
     const roadKmh = peak => peak ? 14 : 20;
     // Autos are not licensed in the island city, south of Mahim and Sion.
     const island = p => p.lat < 19.042 && p.lon < 72.885;
+    /* Road distance. Looks up stored driving distances between known points near each end and averages them, nearest first.
+       Only guesses (straight line x ROAD_DETOUR) when the road data is missing. */
+    const HUBS = 4, hubs = [], seen = new Map(); let extra = null, gap = null;
+    if (roads) {
+      for (let i = 0; i < roads.hubs.length; i += 2) hubs.push({ lat: roads.hubs[i], lon: roads.hubs[i + 1] });
+      extra = Uint8Array.from(atob(roads.extra), c => c.charCodeAt(0)); gap = new Float32Array(extra.length);
+    }
+    function nearHubs(p) {
+      const k = p.lat * 1e7 + p.lon; let r = seen.get(k); if (r) return r;
+      r = hubs.map((h, i) => [km(p, h), i]).sort((x, y) => x[0] - y[0]).slice(0, HUBS);
+      if (seen.size > 5000) seen.clear(); seen.set(k, r); return r;
+    }
+    /* Short trips inside Thane and Navi Mumbai use closer-spaced points, or the averaging above makes them too long.
+       Below 1 km the straight line x ROAD_DETOUR is blended in. Returns null anywhere else. */
+    const near = { hubs: [], extra: null, seen: new Map() };
+    if (roads && roads.local) {
+      for (let i = 0; i < roads.local.hubs.length; i += 2) near.hubs.push({ lat: roads.local.hubs[i], lon: roads.local.hubs[i + 1] });
+      near.extra = Uint8Array.from(atob(roads.local.extra), c => c.charCodeAt(0));
+    }
+    const eastSide = p => p.lon > 72.965 && p.lat > 18.95 && p.lat < 19.27;
+    function localHubs(p) {
+      const k = p.lat * 1e7 + p.lon; let r = near.seen.get(k); if (r) return r;
+      r = near.hubs.map((h, i) => [km(p, h), i]).sort((x, y) => x[0] - y[0]).slice(0, HUBS);
+      if (near.seen.size > 5000) near.seen.clear(); near.seen.set(k, r); return r;
+    }
+    function localKm(a, b, air) {
+      if (!near.extra || air >= 5 || !eastSide(a) || !eastSide(b)) return null;
+      const A = localHubs(a), B = localHubs(b); if (A[0][0] > 0.7 || B[0][0] > 0.7) return null;
+      let sum = 0, w = 0;
+      for (const [x, i] of A) for (const [y, j] of B) {
+        if (i === j) continue;
+        const h = km(near.hubs[i], near.hubs[j]), road = h + near.extra[i * near.hubs.length + j] ** 2 / 1000, k = 1 / ((x + 0.05) * (y + 0.05)) ** 2;
+        sum += k * Math.max(air * 1.05, road + (air - h) * 1.3); w += k;
+      }
+      const m = Math.min(1, air); return m * sum / w + (1 - m) * air * ROAD_DETOUR;
+    }
+    function roadKm(a, b) {
+      const air = km(a, b), local = localKm(a, b, air); if (local != null) return local;
+      if (!extra || nearHubs(a)[0][0] > 3 || nearHubs(b)[0][0] > 3) return air * ROAD_DETOUR;
+      let sum = 0, w = 0;
+      for (const [x, i] of nearHubs(a)) for (const [y, j] of nearHubs(b)) {
+        if (i === j) continue;
+        const at = i * hubs.length + j, h = gap[at] || (gap[at] = km(hubs[i], hubs[j])), road = h + extra[at] ** 2 / 1000, k = 1 / ((x + 0.15) * (y + 0.15));
+        sum += k * Math.max(air * 1.05, road + (air - h) * 1.3); w += k;
+      }
+      return w ? sum / w : air * ROAD_DETOUR;
+    }
     function hireLeg(a, b, peak) {
-      const d = km(a, b) * ROAD_DETOUR, kind = island(a) || island(b) ? 'taxi' : 'auto', h = net.HIRE[kind];
+      const d = roadKm(a, b), kind = island(a) || island(b) ? 'taxi' : 'auto', h = net.HIRE[kind];
       return { type: 'hire', kind, label: h.label, km: d, min: d / roadKmh(peak) * 60 + 4, fare: Math.round(h.base + Math.max(0, d - h.baseKm) * h.perKm), from: a, to: b };
     }
     function walkLeg(a, b) { const d = km(a, b) * WALK_DETOUR; return { type: 'walk', km: d, min: d / WALK_KMH * 60, fare: 0, from: a, to: b }; }
@@ -149,7 +196,7 @@
       if (direct.km <= p.maxWalk) out.push(finish([direct], 'walk'));
       if (p.modes.hire && km(p, dest) > 0.5) { const l = hireLeg(p, dest, peak); out.push(finish([l], l.kind)); }
       for (const own of ['car', 'bike']) if (p.modes[own]) {
-        const o = net.OWN[own], d = km(p, dest) * ROAD_DETOUR;
+        const o = net.OWN[own], d = roadKm(p, dest);
         out.push(finish([{ type: 'own', kind: own, label: o.label, km: d, min: d / (roadKmh(peak) * o.kmhFactor) * 60 + o.park, fare: Math.round(d * o.perKm), from: p, to: dest }], own));
       }
       for (const s of searches) {
@@ -259,7 +306,7 @@
     function toVenue(result, venue, spend = 0) { return result.preps.map(p => journey(p, venue, spend)); }
     function times(j, when) { const arrive = new Date(when.getTime() - ARRIVE_EARLY * 6e4); return { leave: new Date(arrive.getTime() - j.min * 6e4), arrive }; }
 
-    return { recommend, journey, prepare, toVenue, venuesNear, times, measure, isPeak, stations: stationList, nodes, venue: id => venueObjs[id], lineById };
+    return { roadKm, recommend, journey, prepare, toVenue, venuesNear, times, measure, isPeak, stations: stationList, nodes, venue: id => venueObjs[id], lineById };
   }
 
   const api = { createEngine, MODES, PURPOSES, DEFAULTS, km, ARRIVE_EARLY };

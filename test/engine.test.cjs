@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const MH = require('../js/engine.js'), net = require('../js/data/network.js'), osm = require('../js/data/osm.js');
-const E = MH.createEngine(net, osm);
+const E = MH.createEngine(net, osm, require('../js/data/roads.js'));
 const at = (key, extra = {}) => { const s = osm.stations[key]; if (!s) throw new Error(key); return { name: s[0], lat: s[1], lon: s[2], ...extra }; };
 const when = new Date(2027, 0, 3, 15, 0); // Sunday, off-peak
 const demo = ['Borivali', 'Malad', 'Andheri', 'Panvel'].map(s => at('rail:' + s, { maxTime: 120 }));
@@ -14,6 +14,16 @@ test('known trips land in a believable range', () => {
 test('fares match the published examples they were fitted to', () => {
   for (const [a, b, f] of [['Andheri', 'Churchgate', 10], ['Virar', 'Churchgate', 20], ['Kalyan Junction', 'Mumbai CSMT', 15]])
     assert.equal(go('rail:' + a, 'rail:' + b, { modes: { hire: false, metro: false } }).fare, f);
+});
+test('short trips in Thane and Navi Mumbai are close to the real road distance', () => {
+  const s = n => { const x = osm.stations['rail:' + n]; return { lat: x[1], lon: x[2] }; }, area = id => net.AREAS.find(a => a.id === id);
+  // Driving distances from OSRM, December 2026.
+  for (const [n, id, real] of [['Thane','thane',1.58],['Vashi','vashi',3.25],['Seawoods','nerul',4.23],['CBD Belapur','belapur',0],['Kharghar','kharghar',2.53],['Panvel','panvel',1.24]]) assert.ok(Math.abs(E.roadKm(s(n), area(id)) - real) < 0.4, `${n}: ${E.roadKm(s(n), area(id))}`);
+});
+test('outer stations can reach the city by train', () => {
+  const only = { modes: { rail: true, metro: false, hire: false, car: false, bike: false }, maxTime: 300, maxChanges: 6 };
+  for (const s of ['Kasara', 'Khopoli', 'Dahanu Road', 'Uran City', 'Bhivandi Road', 'Badlapur', 'Titwala'])
+    assert.ok(go('rail:' + s, 'rail:Dadar', only)?.legs.some(l => l.type === 'ride'), s);
 });
 test('changing between fast and slow trains does not cost a second ticket', () => {
   const j = go('rail:Malad', 'rail:Marine Lines', { modes: { hire: false, metro: false } });
