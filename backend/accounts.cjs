@@ -115,6 +115,7 @@ function createAccounts(rooms) {
       const whole = (v, max) => Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : null;
       const people = JSON.stringify(list.map(p => { const name = text(p?.name, 24), leave = /^\d{1,2}:\d\d [AP]M$/.test(p?.leave) ? p.leave : ''; if (!name) throw new Oops(400, 'Bad request'); return { name, color: whole(p.color, 7) ?? 0, leave, min: whole(p.min, 1440), fare: whole(p.fare, 1e5), way: text(p.way, 300) }; }));
       if (typeof body.id === 'string' && q.newPlan.run(date, time, at.area, at.venue, people, body.id, user.id).changes) return { id: body.id };
+      const same = q.plans.all(user.id).find(r => r.meet_date === date && r.meet_time === time && r.area === at.area && r.venue === at.venue && r.people === people); if (same) return { id: same.id }; // confirmed twice
       if (q.planCount.get(user.id).n >= MAX_PLANS) throw new Oops(400, `You can save up to ${MAX_PLANS} plans. Remove an old one first`);
       const id = crypto.randomBytes(9).toString('base64url'); q.addPlan.run(id, user.id, date, time, at.area, at.venue, people, Date.now()); return { id };
     },

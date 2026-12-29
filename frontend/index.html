@@ -54,7 +54,7 @@
     <div class="trip-bar"><button id="back" class="icon" type="button" aria-label="Edit plan"></button><button id="summary" type="button"></button>
       <select id="mode" aria-label="Rank by"></select></div>
     <div id="sliders" hidden></div>
-    <div id="results"></div>
+    <div class="board"><div id="results"></div><aside class="beside" aria-label="Map and sharing"><div id="r-dock"></div></aside></div>
   </section>
 
   <footer id="sources"></footer>
@@ -64,8 +64,9 @@
   <div id="map" role="region" aria-label="Map of Mumbai"></div>
   <p id="mapnote" role="status">Loading the map</p>
   <div id="pickbar" hidden><span></span><button type="button">Cancel</button></div>
+  <div id="found" role="status" hidden><span></span><button type="button">See the plan</button></div>
   <div id="example" hidden><span></span><button type="button">Try this group</button></div>
-  <div class="mapctl"><button type="button" data-map="in" ></button><button type="button" data-map="out" ></button><button type="button" data-map="fit" ></button></div>
+  <div class="mapctl"><button type="button" data-map="in" ></button><button type="button" data-map="out" ></button><button type="button" data-map="fit" ></button><button type="button" data-map="full" aria-expanded="false"></button></div>
 </div>
 
 <dialog id="create"><form method="dialog"><h2>Plan it together</h2>

@@ -55,13 +55,13 @@ window.MH_MAP = function (id, stations) {
   let run = 0, routeKey = '';
   const push = () => { const s = map.getSource('routes'); if (s) s.setData(routes); };
   /* trips: [{ color, legs: [{ kind: ride|road|walk, pts: [[lon,lat]] }] }]. Draws each one from its start to the meeting point. */
-  function setRoutes(trips, key) {
+  function setRoutes(trips, key, ms = 900) {
     if (key === routeKey) return; routeKey = key; const me = ++run;
     const all = trips.map((t, i) => { const legs = t.legs.map(l => { const pts = l.kind === 'ride' ? curve(l.pts) : l.pts; return { ...l, pts, len: len(pts) }; }); return { ...t, legs, o: (i - (trips.length - 1) / 2) * 5, total: legs.reduce((s, l) => s + l.len, 0) }; });
     const at = f => { const out = []; for (const t of all) { let left = t.total * f; for (const l of t.legs) { if (left <= 0) break; if (l.len) out.push({ type: 'Feature', properties: { k: l.kind, c: t.color, o: t.o }, geometry: { type: 'LineString', coordinates: left >= l.len ? l.pts : cut(l.pts, left) } }); left -= l.len; } } routes = FC(out); push(); };
     if (still || !all.length || document.hidden) return at(1);
-    const t0 = performance.now(), step = now => { if (me !== run) return; const t = Math.min(1, (now - t0) / 900); at(1 - Math.pow(1 - t, 3)); if (t < 1) requestAnimationFrame(step); };
-    requestAnimationFrame(step); setTimeout(() => { if (me === run) at(1); }, 1100);
+    const t0 = performance.now(), step = now => { if (me !== run) return; const t = Math.min(1, (now - t0) / ms); at(1 - Math.pow(1 - t, 3)); if (t < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step); setTimeout(() => { if (me === run) at(1); }, ms + 200);
   }
 
   const live = new Map();
@@ -81,12 +81,18 @@ window.MH_MAP = function (id, stations) {
   }
   const pop = new gl.Popup({ closeButton: false, closeOnClick: false, offset: 20, maxWidth: '260px', className: 'peek' });
   let viewKey = '', last = null;
-  function fit(pts, key, pad, maxZoom = 13.5) {
+  function fit(pts, key, pad, maxZoom = 13.5, ms = 900) {
     if (!pts.length || key === viewKey) return; const first = !viewKey; viewKey = key;
     map.resize(); const b = new gl.LngLatBounds(); pts.forEach(p => b.extend([p[1], p[0]])); last = [b, pad, maxZoom];
-    map.fitBounds(b, { padding: pad, maxZoom, duration: first || still ? 0 : 900 });
+    map.fitBounds(b, { padding: pad, maxZoom, duration: first || still ? 0 : ms });
   }
-  return { map, setRoutes, setMarkers, fit,
+  // Moves the camera of a full-screen map to what a box the size of `r` will show, so the box can take over without a jump.
+  function aim(r, pad, ms) {
+    if (!last) return; const W = map.getContainer().clientWidth, H = map.getContainer().clientHeight, x = Math.max(0, (W - r.width) / 2), y = Math.max(0, (H - r.height) / 2);
+    const c = map.cameraForBounds(last[0], { padding: { left: pad.left + x, right: pad.right + x, top: pad.top + y, bottom: pad.bottom + y }, maxZoom: last[2] });
+    if (c) map.easeTo({ center: c.center, zoom: c.zoom, duration: ms });
+  }
+  return { map, setRoutes, setMarkers, fit, aim,
     refit() { map.resize(); if (last) map.fitBounds(last[0], { padding: last[1], maxZoom: last[2], duration: still ? 0 : 600 }); },
     theme(t) { if (t === theme) return; theme = t; map.setStyle(style()); },
     peek(at, html) { if (at) pop.setLngLat([at.lon, at.lat]).setHTML(html).addTo(map); else pop.remove(); } };

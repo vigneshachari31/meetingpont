@@ -46,16 +46,16 @@
   const when = () => { const d = new Date($('#date').value + 'T' + ($('#time').value || '15:00')); return isNaN(d) ? next : d; };
 
   // ---------- map ----------
-  const M = MH_MAP('map', E.stations.map(s => ({ ...s, color: calm(s.color) }))), hasMap = !!M; let picking = null, example = null;
+  const M = MH_MAP('map', E.stations.map(s => ({ ...s, color: calm(s.color) }))), hasMap = !!M; let picking = null, example = null, mapUp = false;
   if (hasMap) {
     M.map.on('click', e => { if (picking) { const p = picking; stopPick(); setPlace(p, { n: 'Pinned spot', lat: e.lngLat.lat, lon: e.lngLat.lng }); } });
-    for (const [k, i, t, f] of [['in', 'plus', 'Zoom in', () => M.map.zoomIn()], ['out', 'minus', 'Zoom out', () => M.map.zoomOut()], ['fit', 'fit', 'Show all', () => M.refit()]]) { const b = $(`[data-map=${k}]`); b.innerHTML = I[i] + t; b.onclick = f; }
+    for (const [k, i, t, f] of [['in', 'plus', 'Zoom in', () => M.map.zoomIn()], ['out', 'minus', 'Zoom out', () => M.map.zoomOut()], ['fit', 'gps', 'Show all', () => M.refit()], ['full', 'fit', 'Full map', () => fullMap(!document.body.classList.contains('mapfull'))]]) { const b = $(`[data-map=${k}]`); b.innerHTML = I[i] + t; b.onclick = f; }
     // Without a mouse: arrow keys move the map, Enter picks the middle.
     M.map.getCanvas().addEventListener('keydown', e => { if (!picking) return; if (e.key === 'Escape') { stopPick(); drawMap(); } if (e.key === 'Enter') { e.preventDefault(); const p = picking, c = M.map.getCenter(); stopPick(); setPlace(p, { n: 'Pinned spot', lat: c.lat, lon: c.lng }); $('#find').focus({ preventScroll: true }); } });
     const slow = setTimeout(() => { $('#mapnote').textContent = 'The map is taking a while. Everything else works without it.'; }, 9000);
-    M.map.once('load', () => { clearTimeout(slow); $('#mapnote').hidden = true; });
+    M.map.once('load', () => { mapUp = true; clearTimeout(slow); $('#mapnote').hidden = true; });
   } else { $('.mapctl').hidden = $('#mapnote').hidden = true; $('#map').innerHTML = '<p class="nomap">The map could not load. Check your internet connection. Recommendations still work.</p>'; }
-  function startPick(p) { picking = p; $('#pickbar span').textContent = `Tap the map where ${p.name || 'this person'} starts`; $('#pickbar').hidden = false; $('#example').hidden = true; $('#map').classList.add('picking'); M.map.getCanvas().focus({ preventScroll: true }); if (small.matches) $('.mapwrap').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  function startPick(p) { picking = p; $('#pickbar span').textContent = `Tap the map where ${p.name || 'this person'} starts`; $('#pickbar').hidden = false; $('#example').hidden = true; $('#map').classList.add('picking'); M.map.getCanvas().focus({ preventScroll: true }); if (small.matches || wide()) $('.mapwrap').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   function stopPick() { picking = null; $('#pickbar').hidden = true; $('#map').classList.remove('picking'); }
   $('#pickbar button').onclick = () => { stopPick(); drawMap(); };
 
@@ -64,8 +64,48 @@
   const bow = (a, b) => { const [x1, y1] = lngLat(a), [x2, y2] = lngLat(b), cx = (x1 + x2) / 2 - (y2 - y1) * .16, cy = (y1 + y2) / 2 + (x2 - x1) * .16; return Array.from({ length: 13 }, (_, i) => { const t = i / 12; return [(1 - t) ** 2 * x1 + 2 * t * (1 - t) * cx + t * t * x2, (1 - t) ** 2 * y1 + 2 * t * (1 - t) * cy + t * t * y2]; }); };
   const trips = (js, group) => js.map((j, i) => ({ color: group[i].color, legs: j.legs.map(l => l.type === 'ride' ? { kind: 'ride', pts: l.stops.map(lngLat) } : l.type === 'walk' ? { kind: 'walk', pts: [lngLat(l.from), lngLat(l.to)] } : { kind: 'road', pts: bow(l.from, l.to) }) }));
   const peek = v => M.peek(v, `${SHOTS.venues[v.name] ? shot(v) : ''}<b>${esc(v.name)}</b><small>${CAT[v.cat]}, ${dist(v.km)} from the centre</small>`);
+  // With results on a wide screen, the page is one column and the map becomes a small box beside everyone's trips.
+  const wide = () => document.body.classList.contains('broad');
+  function layout() {
+    const on = !small.matches && view !== 'plan' && !!(res && res.top && res.top.length), map = $('.mapwrap');
+    document.body.classList.toggle('broad', on);
+    $('[data-map=full]').hidden = view === 'plan' || !(res && res.top && res.top.length);
+    if (on !== !!map.closest('.beside')) { if (on) $('.beside').prepend(map); else $('.col').after(map); }
+    if (view === 'plan' || !(res && res.top && res.top.length)) fullMap(false);
+    if (intro.next && view === 'results') { intro.next = false; setFull(true); document.body.classList.add('intro'); }
+    if (hasMap) M.map.scrollZoom[on && !document.body.classList.contains('mapfull') ? 'disable' : 'enable'](); // so the wheel scrolls the page past the small map
+  }
+  // The same map over the whole screen. Everything behind it is switched off until it closes.
+  function setFull(on) {
+    const b = $('[data-map=full]'); if (on === document.body.classList.contains('mapfull')) return false; if (!on) endShow();
+    document.body.classList.toggle('mapfull', on); b.innerHTML = (on ? I.close : I.fit) + (on ? 'Close map' : 'Full map'); b.setAttribute('aria-expanded', on);
+    for (const x of document.querySelectorAll('.nav, #roombar, #plan-view, .trip-bar, #sliders, #results, #r-dock, #sources')) x.inert = on;
+    return true;
+  }
+  const fullMap = on => { if (setFull(on)) drawMap(); };
+  // After "Find our spot": the whole screen shows everyone's lines running to the meeting point, then the map shrinks into its place on the page.
+  const SMALL = { top: 52, bottom: 44, left: 64, right: 48 }, intro = { wait: false, next: false, timer: 0, anim: null, landing: false };
+  function endShow() { clearTimeout(intro.timer); if (intro.anim) { intro.anim.onfinish = null; intro.anim.cancel(); intro.anim = null; } $('#found').hidden = true; document.body.classList.remove('intro'); }
+  async function revealSpot() {
+    // Someone quick can get here before the map is drawn. Give it a moment, then go on without it.
+    if (intro.wait) return; intro.wait = true; for (let i = 0; hasMap && !mapUp && i < 25; i++) await new Promise(r => setTimeout(r, 100)); intro.wait = false; if (view !== 'plan' || !res) return;
+    intro.next = mapUp && !document.hidden && !matchMedia('(prefers-reduced-motion:reduce)').matches && !!(res && res.top.length);
+    go('results', true); intro.next = false; if (!document.body.classList.contains('intro')) return heading();
+    const r = res.top[state.area]; $('#found span').innerHTML = `Meet around <b>${esc(r.area.name)}</b>`; $('#found').hidden = false; $('#found button').focus({ preventScroll: true });
+    intro.timer = setTimeout(shrink, 3000);
+  }
+  function shrink() {
+    if (!document.body.classList.contains('intro') || intro.anim) return; clearTimeout(intro.timer);
+    const c = document.body.classList, w = $('.mapwrap'); c.remove('mapfull'); const r = w.getBoundingClientRect(); c.add('mapfull'); $('#found').hidden = true;
+    const { width: W, height: H } = w.getBoundingClientRect(), ms = 850; M.aim(r, SMALL, ms);
+    intro.anim = w.animate([{ transform: 'none', clipPath: 'inset(0px 0px round 0px)' }, { transform: `translate(${r.left + r.width / 2 - W / 2}px,${r.top + r.height / 2 - H / 2}px)`, clipPath: `inset(${(H - r.height) / 2}px ${(W - r.width) / 2}px round ${small.matches ? 0 : 14}px)` }], { duration: ms, easing: 'cubic-bezier(.5,0,.2,1)', fill: 'forwards' });
+    intro.anim.onfinish = () => { intro.landing = true; fullMap(false); intro.landing = false; heading(); };
+  }
+  const heading = () => { const h = $('#r-head h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } };
+  $('.mapwrap').addEventListener('click', e => { if (!e.target.closest('#example')) shrink(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('intro')) return shrink(); if (e.key === 'Escape' && !picking && document.body.classList.contains('mapfull')) { fullMap(false); $('[data-map=full]').focus({ preventScroll: true }); } });
   function drawMap() {
-    if (!hasMap) return;
+    layout(); if (!hasMap) return;
     const people = room ? room.people : state.people, onResults = view !== 'plan' && res && res.top && res.top.length;
     // Before anyone is added, the map explains the idea with an example group.
     const demo = view === 'plan' && !room && !picking && !document.body.classList.contains('joining') && !people.some(p => p.lat != null);
@@ -73,7 +113,7 @@
     $('#example').hidden = !demo;
     const R0 = demo ? example : onResults ? res : null, sel = R0 && R0.top[demo ? 0 : state.area], js = demo ? sel.journeys : onResults ? current() : null, marks = [], pts = [];
     if (demo) $('#example span').textContent = `Example: ${example.group.map(p => p.name).join(', ').replace(/, (?=[^,]*$)/, ' and ')} meet in ${sel.area.name}.`;
-    M.setRoutes(js && js.every(Boolean) ? trips(js, R0.group) : [], js ? JSON.stringify([R0.group.map(p => [p.lat, p.lon, p.color]), sel.area.id, state.venue && !demo && state.venue.id, js.map(j => j && j.min)]) : '');
+    M.setRoutes(js && js.every(Boolean) ? trips(js, R0.group) : [], js ? JSON.stringify([R0.group.map(p => [p.lat, p.lon, p.color]), sel.area.id, state.venue && !demo && state.venue.id, js.map(j => j && j.min)]) : '', document.body.classList.contains('intro') ? 1500 : 900);
     for (const p of demo ? example.group : people) if (p.lat != null) { pts.push([p.lat, p.lon]); marks.push({ key: (demo ? 'x' : 'p') + p.id, lat: p.lat, lon: p.lon, cls: '', z: 4, title: p.name || 'Start', html: `<div class="pin" style="--c:${p.color}">${initial(p)}</div>` }); }
     if (R0) (demo ? [sel] : R0.top).forEach((r, i) => { const on = r === sel; pts.push([r.area.lat, r.area.lon]);
       const to = on && (demo ? r.venues.list.find(v => v.id === r.place) : target(r)), at = to || r.area;
@@ -81,10 +121,11 @@
       marks.push({ key: 'a' + r.area.id + on, lat: at.lat, lon: at.lon, cls: on ? 'on' : '', z: on ? 6 : 3, anchor: 'bottom', on, title: `${r.area.name}, longest trip ${r.m.longest} minutes`, html: `<span class="apin" ${on ? 'style="margin-bottom:20px"' : ''}>${esc(!on && small.matches ? i + 1 : on && state.venue && !demo ? state.venue.name : r.area.name)}</span>`, click: demo ? null : () => to && !state.venue ? takeVenue(to.id) : choose(i) }); });
     if (onResults) for (const v of sel.venues.list) if ((target(sel) || {}).id !== v.id) marks.push({ key: 'v' + v.id, lat: v.lat, lon: v.lon, cls: '', z: 2, title: v.name, html: `<span class="vpin">${I[v.cat] || I.pin}</span>`, click: () => { M.peek(null); takeVenue(v.id); }, hover: on => on ? peek(v) : M.peek(null) });
     M.setMarkers(marks); M.peek(null);
-    const m = small.matches, near = onResults && state.venue ? [[state.venue.lat, state.venue.lon], [sel.area.lat, sel.area.lon], ...sel.venues.list.map(v => [v.lat, v.lon])] : pts;
-    M.fit(near.length === 1 ? [...near, [19.02, 72.84], [19.2, 72.97]] : near, m + view + JSON.stringify(near.map(p => p.map(x => (+x).toFixed(3)))), m ? { top: 52, bottom: demo ? 100 : 44, left: 64, right: 48 } : { top: 90, bottom: 90, left: demo || view === 'plan' ? 150 : 90, right: 90 }, near === pts ? 13 : 15.5);
+    const full = document.body.classList.contains('mapfull'), m = small.matches || wide() && !full, near = onResults && state.venue ? [[state.venue.lat, state.venue.lon], [sel.area.lat, sel.area.lon], ...sel.venues.list.map(v => [v.lat, v.lon])] : pts;
+    M.fit(near.length === 1 ? [...near, [19.02, 72.84], [19.2, 72.97]] : near, m + view + full + JSON.stringify(near.map(p => p.map(x => (+x).toFixed(3)))), m ? { ...SMALL, bottom: demo ? 100 : SMALL.bottom } : { top: 90, bottom: 90, left: demo || view === 'plan' ? 150 : 90, right: 90 }, near === pts ? 13 : 15.5, intro.landing ? 0 : 900);
   }
-  small.addEventListener('change', () => drawMap());
+  small.addEventListener('change', () => { fullMap(false); drawMap(); });
+  let sized; addEventListener('resize', () => { if (document.body.classList.contains('intro')) fullMap(false); clearTimeout(sized); sized = setTimeout(() => { if (hasMap && wide()) M.refit(); }, 200); });
 
   // ---------- views ----------
   function go(v, push) {
@@ -100,7 +141,7 @@
     if (have < 2) { $('#plan-err').textContent = have ? 'Add one more starting point.' : 'Add at least two starting points.'; const f = $('.person.miss [data-f=place]'); if (f) f.focus(); else $('#add').click(); return; }
     // Let the button say so first: on an older phone the search can take a second.
     const b = $('#find'); b.disabled = true; b.innerHTML = '<i class="spin"></i>Finding your spot';
-    setTimeout(() => { try { update(); go('results', true); const h = $('#r-head h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } } catch (x) { $('#plan-err').textContent = 'Something went wrong while searching. Please try again.'; console.error(x); } b.disabled = false; b.textContent = 'Find our spot'; }, 40);
+    setTimeout(async () => { try { update(); await revealSpot(); } catch (x) { $('#plan-err').textContent = 'Something went wrong while searching. Please try again.'; console.error(x); } b.disabled = false; b.textContent = 'Find our spot'; }, 40);
   };
 
   // ---------- the signed-in person ----------
@@ -195,7 +236,7 @@
   });
   $('#add').onclick = () => { state.people.push(person('')); renderPeople(); update(); P.lastElementChild.querySelector('[data-f=place]').focus(); };
   $('#clear').onclick = () => { blank(); sample = false; usual(); open.clear(); renderPeople(); update(); };
-  $('#example button').onclick = () => { sampleGroup(); sample = true; renderPeople(); update(); go('results', true); };
+  $('#example button').onclick = () => { sampleGroup(); sample = true; renderPeople(); update(); revealSpot(); };
 
   // ---------- plan inputs ----------
   for (const id of ['date', 'time', 'purpose', 'hours', 'spend']) $('#' + id).addEventListener('input', () => { state.purpose = $('#purpose').value; state.hours = +$('#hours').value; state.spend = Math.max(0, +$('#spend').value || 0); later(); });
@@ -215,7 +256,7 @@
     if (room) return save();
     const group = state.people.filter(p => p.lat != null).map((p, i) => ({ ...p, name: p.name.trim() || 'Person ' + (state.people.indexOf(state.people.find(x => x.id === p.id)) + 1) }));
     state.area = 0; state.venue = null;
-    if (group.length < 2) { res = null; $('#results').innerHTML = ''; if (view === 'results') go('plan'); else drawMap(); return; }
+    if (group.length < 2) { res = null; $('#results').innerHTML = $('#r-dock').innerHTML = ''; if (view === 'results') go('plan'); else drawMap(); return; }
     res = E.recommend(group, { when: when(), purpose: state.purpose, spend: state.spend, weights: state.mode === 'custom' ? state.weights : MH.MODES[state.mode].weights });
     res.group = group; if (view === 'plan') drawMap(); else render();
   }
@@ -224,7 +265,7 @@
   // Planning alone, choosing a place finishes the plan, so go up to the summary. In a room it is only a suggestion until it's final.
   const reveal = el => { const c = $('.col'), y = el.getBoundingClientRect().top, how = matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'; if (small.matches) scrollTo({ top: scrollY + y - 72, behavior: how }); else c.scrollTo({ top: c.scrollTop + y - c.getBoundingClientRect().top - 64, behavior: how }); };
   function takeVenue(id) {
-    const box = $('.col'), y = box.scrollTop; pickVenue(id); box.scrollTop = y;
+    fullMap(false); const box = $('.col'), y = box.scrollTop; pickVenue(id); box.scrollTop = y;
     const h = !room && state.venue && $('.plan h2'), b = document.querySelector(`[data-v="${id}"]`);
     if (h) { h.focus({ preventScroll: true }); reveal($('.plan')); } else if (b) { b.focus({ preventScroll: true }); if (!room) reveal($('#spots')); }
   }
@@ -305,29 +346,31 @@
     const g = res.group;
     const homes = js.map(j => j.hidden ? null : E.home(j, end)), stranded = homes.map((h, i) => h && h.last && !h.by ? `<li>${esc(g[i].name)}: leave by ${clock(h.last.leave)}, or take a taxi home</li>` : '').join('');
     const bad = js.flatMap((j, i) => j.issues.map(x => `<li>${esc(g[i].name)}: ${x.text}</li>`));
-    const query = `${(to || r.area).lat},${(to || r.area).lon}`;
     const soft = js.some(j => j.hidden), shown = js.filter(j => !j.hidden), all = shown.map(j => j.fare * 2 + state.spend), range = a => Math.min(...a) === Math.max(...a) ? rs(a[0]) : `${rs(Math.min(...a))}–${Math.round(Math.max(...a)).toLocaleString('en-IN')}`;
     return `${state.venue && !planned() ? grid(numbers(js)) : ''}
       ${bad.length ? `<div class="note">Over someone's limit here:<ul>${bad.join('')}</ul></div>` : ''}
       ${stranded ? `<div class="note">The last train home goes before you finish at ${clock(end)}:<ul>${stranded}</ul></div>` : ''}
       <p class="why">${why(r)}${shown.length ? ` ${soft && shown.length === 1 ? 'You would spend' : 'Each person spends'} about ${range(all)} in total, with travel both ways and ${rs(state.spend)} there.` : ''}</p>${ballot(r)}
-      <h3>Getting to ${D}</h3>${to && !state.venue ? `<p class="mute">The fairest place in ${esc(r.area.name)}. You can pick another below.</p>` : ''}
+      <section class="journeys"><h3>Getting to ${D}</h3>${to && !state.venue ? `<p class="mute">The fairest place in ${esc(r.area.name)}. You can pick another below.</p>` : ''}
       ${js.map((j, i) => { const h = homes[i], back = h && h.by || new Date(end.getTime() + j.min * 6e4), late = back.getHours() < 5 || back.getHours() >= 23; return `<details class="trip" data-k="${esc(g[i].id)}"><summary>${face(g[i])}<span class="nm"><b>${esc(g[i].name)}</b><small>${j.hidden ? 'Start hidden' : 'Leave ' + clock(E.times(j, when()).leave)}</small></span><span class="cost"><b>${j.hidden ? 'About ' : ''}${j.min} min</b>${j.hidden ? '' : `<small>${rs(j.fare)}</small>`}</span>${I.down}${route(j)}</summary>
         ${j.hidden ? `<p class="foot mute">${esc(g[i].name)} keeps their start private, so this is a rough time from their part of the city. They see their own route, fare and leaving time.</p>` : `${steps(j, D)}
-        <p class="foot mute">${rs(j.fare * 2 + state.spend)} for the outing: ${rs(j.fare * 2)} travel both ways, ${rs(state.spend)} there. ${h && !h.by ? 'No train home by this route when you finish.' : `Home by about ${clock(back)}.`}${h && h.last ? ` Last ${h.last.metro ? 'metro' : 'train'} home this way: leave by ${clock(h.last.leave)}.` : !h && late && j.kind === 'transit' ? ' That is late, so check the last train.' : ''}${j.alternatives.length ? ` Other ways: ${j.alternatives.map(a => `${routeName(a)}, ${a.min} min, ${rs(a.fare)}`).join('; ')}.` : ''}</p>`}</details>`; }).join('')}
+        <p class="foot mute">${rs(j.fare * 2 + state.spend)} for the outing: ${rs(j.fare * 2)} travel both ways, ${rs(state.spend)} there. ${h && !h.by ? 'No train home by this route when you finish.' : `Home by about ${clock(back)}.`}${h && h.last ? ` Last ${h.last.metro ? 'metro' : 'train'} home this way: leave by ${clock(h.last.leave)}.` : !h && late && j.kind === 'transit' ? ' That is late, so check the last train.' : ''}${j.alternatives.length ? ` Other ways: ${j.alternatives.map(a => `${routeName(a)}, ${a.min} min, ${rs(a.fare)}`).join('; ')}.` : ''}</p>`}</details>`; }).join('')}</section>
       ${places(r)}
-      <details class="more" data-k="more"><summary>Compare the options${I.down}</summary>${scoreNote(r)}${compare()}</details>
-      <div class="dock"><button type="button" class="${planned() || room && !room.final ? 'line wide' : 'solid'}" data-share="wa">${planned() ? 'Send as text' : 'Share on WhatsApp'}</button><button type="button" class="line" data-share="copy" aria-label="Copy plan" title="Copy plan">${I.copy}Copy</button><a class="line" target="_blank" rel="noopener" aria-label="Open in Google Maps" title="Open in Google Maps" href="https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=transit">${I.map}Map</a></div>`;
+      <details class="more" data-k="more"><summary>Compare the options${I.down}</summary>${scoreNote(r)}${compare()}</details>`;
+  }
+  function dock(r) {
+    const to = target(r) || r.area, query = `${to.lat},${to.lon}`;
+    return `<div class="dock"><button type="button" class="${planned() || room && !room.final ? 'line wide' : 'solid'}" data-share="wa">${planned() ? 'Send as text' : 'Share on WhatsApp'}</button><button type="button" class="line" data-share="copy" aria-label="Copy plan" title="Copy plan">${I.copy}Copy</button><a class="line" target="_blank" rel="noopener" aria-label="Open in Google Maps" title="Open in Google Maps" href="https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=transit">${I.map}Map</a></div>`;
   }
   // The longest trip anyone makes to this exact place, not just to the area.
   function reach(v) {
-    const js = v.journeys; if (!js || js.some(j => !j)) return '<span class="time"><small>No route for someone</small></span>';
+    const js = v.journeys; if (!js || js.some(j => !j)) return '<small class="trek">No route for someone</small>';
     const soft = js.some(j => j.hidden);
-    return `<span class="time"><b>${soft ? '~' : ''}${E.measure(js).longest} min</b><small>longest trip</small>${js.some(j => j.issues.length) ? '<small class="over">Over a limit</small>' : ''}</span>`;
+    return `<small class="trek">Longest trip <strong>${soft ? 'about ' : ''}${E.measure(js).longest} min</strong>${js.some(j => j.issues.length) ? ' <span class="over">Over a limit</span>' : ''}</small>`;
   }
   function places(r) {
     if (!r.venues.list.length) return `<h3 id="spots">Places in ${esc(r.area.name)}</h3><div class="empty">${I.pin}<b>No place found here</b>We don't know a place in ${esc(r.area.name)} for this activity. You can still meet at the station, or try another area.</div>`;
-    return `<h3 id="spots">Places in ${esc(r.area.name)}</h3><p class="mute">${r.area.only ? 'The time' : 'Fairest first. The time'} is the longest trip anyone makes to that place.${room || state.venue ? '' : ' <b>Pick one to finish your plan and get a card for WhatsApp.</b>'}</p><ul class="venues">${r.venues.list.map(v => { const on = !!state.venue && state.venue.id === v.id, p = SHOTS.venues[v.name]; return `<li><button type="button" class="venue" data-v="${v.id}" aria-pressed="${on}">${shot(v)}<span><b>${esc(v.name)}</b><small>${v.cuisine ? esc(v.cuisine[0].toUpperCase() + v.cuisine.slice(1)) : CAT[v.cat]}, ${dist(v.km)} from the centre${v.wheelchair === 'yes' ? ', wheelchair access' : ''}</small><small>${v.hours ? hours(v.hours) : 'Hours not listed'}</small></span><span class="far">${reach(v)}<span class="tick">${I.check}</span></span></button>
+    return `<h3 id="spots">Places in ${esc(r.area.name)}</h3><p class="mute">${r.area.only ? 'The time' : 'Fairest first. The time'} is the longest trip anyone makes to that place.${room || state.venue ? '' : ' <b>Choose one to finish your plan and get a card for WhatsApp.</b>'}</p><ul class="venues">${r.venues.list.map(v => { const on = !!state.venue && state.venue.id === v.id, p = SHOTS.venues[v.name]; return `<li><button type="button" class="venue" data-v="${v.id}" aria-pressed="${on}">${shot(v)}<span><b>${esc(v.name)}</b><small>${v.cuisine ? esc(v.cuisine[0].toUpperCase() + v.cuisine.slice(1)) : CAT[v.cat]}, ${dist(v.km)} from the centre${v.wheelchair === 'yes' ? ', wheelchair access' : ''}</small><small>${v.hours ? hours(v.hours) : 'Hours not listed'}</small>${reach(v)}</span><span class="take">${on ? I.check + 'Chosen' : 'Choose'}</span></button>
       ${on ? `<div class="vlinks"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.name + ', ' + r.area.name + ', Maharashtra')}">Ratings and photos on Google Maps${I.out}</a>${p ? `<span class="mute">Photo: ${esc(p[2] || 'Wikimedia Commons')}, <a target="_blank" rel="noopener" href="${esc(p[1])}">${esc(p[3])}</a></span>` : ''}</div>` : ''}</li>`; }).join('')}</ul>
       <p class="mute">${r.venues.count > r.venues.list.length ? `Showing ${r.venues.list.length} of ${r.venues.count}. ` : ''}We don't have ratings or menu prices. Pick a place to check them on Google Maps.</p>`;
   }
@@ -352,14 +395,13 @@
     const r = res.top[state.area], v = state.venue, js = current(), w = when(), end = new Date(w.getTime() + state.hours * 36e5);
     if (!planned() || js.some(j => !j)) return finalNote();
     const over = js.some(j => j.issues.length), late = js.some(j => { const h = j.hidden ? null : E.home(j, end); return h && h.last && !h.by; }), p = v && SHOTS.venues[v.name];
-    return `<section class="plan" aria-label="Your plan"><p class="done" tabindex="-1">${I.check}${room ? "It's decided" : confirmed() ? 'Plan confirmed' : 'Your plan is ready'}</p>${confirmed() ? ready() : ''}
+    const next = `<div class="next">${confirmed() ? ready() : `<div class="gets"><b>Confirm to get</b><ul><li>${I.check}A picture card of this plan to send on WhatsApp</li><li>${I.check}The plan saved in your profile${user ? '' : ', if you log in'}</li></ul></div><button type="button" class="solid" data-confirm>Confirm</button>`}${room ? '' : '<button type="button" class="line" data-change>Change place</button>'}</div>`;
+    return `<section class="plan" aria-label="Your plan"><p class="done" tabindex="-1">${I.check}${room ? "It's decided" : confirmed() ? 'Plan confirmed' : 'Your plan is ready'}</p><div class="two-up">${confirmed() ? next : ''}<div class="facts">
       <div class="to"><div><h2 tabindex="-1">${esc(v ? v.name : r.area.name)}</h2><p>${v ? `${CAT[v.cat]} near ${esc(r.area.name)}, ${dist(v.km)} from the centre` : `Meet in this area. Times are to ${esc((target(r) || r.area).name)}.`}</p></div>${p ? shot(v) : ''}</div>
       <p class="at"><b>${w.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</b> ${clock(w)} to ${clock(end)}</p>
       ${grid(numbers(js))}
       <h3>When to leave</h3><ul class="leave">${js.map((j, i) => `<li>${face(res.group[i])}<span>${esc(res.group[i].name)}</span><b>${j.hidden ? `about ${j.min} min away` : clock(E.times(j, w).leave)}</b></li>`).join('')}</ul>
-      ${over || late ? `<p class="note">${[over && "This goes over someone's limit.", late && 'Someone misses the last train home.'].filter(Boolean).join(' ')} Details are below.</p>` : ''}
-      ${confirmed() ? '' : `<div class="gets"><b>Confirm to get</b><ul><li>${I.check}A picture card of this plan to send on WhatsApp</li><li>${I.check}The plan saved in your profile${user ? '' : ', if you log in'}</li></ul></div><button type="button" class="solid" data-confirm>Confirm and get card</button>`}
-      ${room ? '' : '<button type="button" class="line" data-change>Change place</button>'}</section>`;
+      ${over || late ? `<p class="note">${[over && "This goes over someone's limit.", late && 'Someone misses the last train home.'].filter(Boolean).join(' ')} Details are below.</p>` : ''}</div>${confirmed() ? '' : next}</div></section>`;
   }
   // Nothing to show: say why, and offer the one thing that is most likely to help.
   function nothing(names) {
@@ -372,7 +414,7 @@
     const T = { time: 'travel time', budget: 'budget', walk: 'walking', changes: 'changes' }, n = res.group.length, count = ['', 'One', 'Two', 'Three'];
     if (!res.top.length) {
       const names = [...new Set(res.skipped.unreachable.flatMap(u => u.who))]; stripKey = '';
-      R1.innerHTML = nothing(names); drawMap(); return;
+      R1.innerHTML = nothing(names); $('#r-dock').innerHTML = ''; drawMap(); return;
     }
     if (!$('#r-detail')) { stripKey = ''; R1.innerHTML = '<div id="r-head"></div><div class="strip"></div><p class="key mute"></p><p class="credit"></p><div id="r-detail"></div>'; fresh = true; }
     const cl = res.conflicts.slice(0, 3).map(c => `<li>${esc(c.who)}'s ${T[c.type]} limit (${c.areas} of ${res.total} areas)</li>`).join('');
@@ -384,7 +426,7 @@
     const chosen = strip.children[state.area]; if (fresh) strip.scrollTo({ left: chosen.offsetLeft - (strip.clientWidth - chosen.offsetWidth) / 2, behavior: 'smooth' });
     $('.key').innerHTML = `${res.top.length > 1 ? `<span class="swipe">Swipe to compare. </span>Labels compare these ${count[res.top.length].toLowerCase()} areas only. ` : ''}${res.top.some(r => r.place != null) ? "Trips are to each area's fairest place. " : ''}Fare, walking and changes are the most for any one person, one way.${res.top.some(blurry) ? ' Friends who hide their start are left out of those.' : ''}`;
     const r = res.top[state.area], ph = SHOTS.areas[r.area.id]; $('.credit').innerHTML = ph ? `Photo: <a href="${esc(ph[1])}" target="_blank" rel="noopener">${esc(ph[2] || 'Wikimedia Commons')}, ${esc(ph[3])}</a>` : '';
-    const D = $('#r-detail'); D.classList.remove('swap'); D.innerHTML = detail(r); if (fresh) { void D.offsetWidth; D.classList.add('swap'); }
+    const D = $('#r-detail'); D.classList.remove('swap'); D.innerHTML = detail(r); $('#r-dock').innerHTML = current().every(Boolean) ? dock(r) : ''; if (fresh) { void D.offsetWidth; D.classList.add('swap'); }
     restore(kept); drawMap(); drawCard();
   }
   // On a phone, the card you swipe to becomes the chosen area.
@@ -396,7 +438,7 @@
     const c = e.target.closest('.pick'), n = c && res.top.length, to = c && { ArrowRight: state.area + 1, ArrowLeft: state.area - 1, Home: 0, End: n - 1 }[e.key]; if (!c || to == null) return;
     e.preventDefault(); const i = Math.max(0, Math.min(n - 1, to)); choose(i); $('.strip').children[i].focus({ preventScroll: true });
   });
-  $('#results').addEventListener('click', e => {
+  $('#result-view').addEventListener('click', e => {
     if (e.target.closest('[data-change]')) return takeVenue(state.venue.id);
     if (e.target.closest('[data-confirm]')) return confirmPlan();
     if (e.target.closest('[data-keep]')) { if (sure.user) return keep(); try { sessionStorage.setItem('mh-plan', JSON.stringify(body())); } catch {} location.href = '/login?next=' + encodeURIComponent('/account#plans'); return; }
@@ -477,8 +519,8 @@
   }
   // Someone else's change redraws the results. Keep open directions and keyboard focus where they were.
   function remember() {
-    const f = document.activeElement, d = f && $('#results').contains(f) && Object.entries(f.dataset)[0];
-    return { open: [...document.querySelectorAll('#results details[open]')].map(x => x.dataset.k), focus: d && `#results [data-${d[0]}="${CSS.escape(d[1])}"]` };
+    const f = document.activeElement, d = f && $('#result-view').contains(f) && Object.entries(f.dataset)[0];
+    return { open: [...document.querySelectorAll('#results details[open]')].map(x => x.dataset.k), focus: d && `#result-view [data-${d[0]}="${CSS.escape(d[1])}"]` };
   }
   function restore(k) { document.querySelectorAll('#results details').forEach(x => { if (k.open.includes(x.dataset.k)) x.open = true; }); if (k.focus) { const f = document.querySelector(k.focus); if (f) f.focus({ preventScroll: true }); } }
 
@@ -537,7 +579,7 @@
     const form = $('#plan-view'), out = $('#result-view'), above = !!(out.compareDocumentPosition(form) & 4); if (above !== !!v.final) { if (v.final) form.before(out); else form.after(out); }
     renderBar(); renderOthers();
     const ready = v.people.filter(p => p.ready).length;
-    if (!v.res) { res = null; state.venue = null; $('#results').innerHTML = `<div class="empty">${I.hangout}<h3>${ready ? 'One more to go' : 'Waiting for starting points'}</h3>${ready} of ${v.people.length} ${v.people.length === 1 ? 'person has' : 'people have'} added a start. Your spots appear here once two have.</div>`; return drawMap(); }
+    if (!v.res) { res = null; state.venue = null; $('#r-dock').innerHTML = ''; $('#results').innerHTML = `<div class="empty">${I.hangout}<h3>${ready ? 'One more to go' : 'Waiting for starting points'}</h3>${ready} of ${v.people.length} ${v.people.length === 1 ? 'person has' : 'people have'} added a start. Your spots appear here once two have.</div>`; return drawMap(); }
     res = { ...v.res, group: v.res.groupIds.map(id => v.people.find(p => p.id === id)) };
     const want = first && v.final ? v.final.area : area, i = res.top.findIndex(t => t.area.id === want); state.area = Math.max(0, i); state.venue = null;
     const vid = first && v.final ? v.final.venue : venue; if (i >= 0 && vid != null) state.venue = res.top[i].venues.list.find(x => x.id === vid) || null;

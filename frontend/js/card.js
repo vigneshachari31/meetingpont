@@ -49,6 +49,11 @@ window.MH_CARD = (function () {
     if (m) {
       for (const p of plan.people) if (p.trip) { const [x, y] = m.at(...p.trip[0].pts[0]); circle(c, x, y, 33, '#fff'); badge(c, x, y, 28, p); }
       const [x, y] = m.at(plan.lon, plan.lat); circle(c, x, y, 48, 'rgba(200,242,60,.45)'); circle(c, x, y, 30, INK); circle(c, x, y, 18, LIME);
+      // The place's name goes beside its marker, on the first side that is on the map and clear of the logo and the people.
+      c.font = `800 30px ${FONT}`; const [name] = lines(c, plan.title, 460, 1), w = c.measureText(name).width + 44, mid = Math.min(W - w - 24, Math.max(24, x - w / 2)), taken = plan.people.filter(p => p.trip).map(p => m.at(...p.trip[0].pts[0]));
+      const clash = ([l, t]) => (l < 24 || l + w > W - 24 || t < 20 || t + 58 > MAP - 16 ? 100 : 0) + (l < 384 && t < 136 ? 100 : 0) + taken.filter(([a, b]) => a > l - 40 && a < l + w + 40 && b > t - 40 && b < t + 98).length;
+      const [left, top] = [[mid, y - 116], [mid, y + 58], [x + 60, y - 29], [x - 60 - w, y - 29]].reduce((a, b) => clash(b) < clash(a) ? b : a);
+      c.fillStyle = INK; c.beginPath(); c.roundRect(left, top, w, 58, 14); c.fill(); c.fillStyle = '#fff'; c.fillText(name, left + 22, top + 40);
     }
     c.fillStyle = '#fff'; c.beginPath(); c.roundRect(40, 40, 328, 80, 20); c.fill();
     c.save(); c.translate(62, 60); c.scale(1.55, 1.55); c.strokeStyle = INK; c.lineWidth = 4.4; c.lineCap = c.lineJoin = 'round'; c.stroke(new Path2D('M4 23V5l12 10L28 5v18')); c.restore(); circle(c, 62 + 16 * 1.55, 60 + 15 * 1.55, 7.2, '#A9DB12');
