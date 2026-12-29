@@ -1,5 +1,5 @@
 (function () {
-  const net = window.MH_NET, osm = window.MH_OSM, I = window.MH_ICONS, SHOTS = window.MH_PHOTOS, E = MH.createEngine(net, osm, window.MH_ROADS);
+  const net = window.MH_NET, osm = window.MH_OSM, I = window.MH_ICONS, SHOTS = window.MH_PHOTOS, E = MH.createEngine(net, osm, window.MH_ROADS, window.MH_TIMES);
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const COLORS = ['#2F6FED', '#D9531E', '#1B8F63', '#A83BB8', '#8A6A00', '#0088A0', '#CC2F63', '#5F6E22'];
@@ -20,41 +20,7 @@
   const small = matchMedia('(max-width:860px)');
   let view = 'plan';
 
-  // ---------- searchable places ----------
-  // Old names and other spellings people type.
-  const ALSO = { CSMT: 'CST VT Victoria Terminus Mumbai CST', Prabhadevi: 'Elphinstone Road', 'Bhivandi Road': 'Bhiwandi', Ambarnath: 'Ambernath', 'Uran City': 'Uran', 'Kharbhav': 'Kharbao', 'Baman-Dongri': 'Bamandongri', Ranjanpada: 'Shemtikhar', 'Kelve Road': 'Kelva', Juichandra: 'Juchandra' };
-  const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’.]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  const INDEX = [
-    ...E.stations.map(s => ({ n: s.name, k: s.mode === 'metro' ? 'Metro station' : 'Railway station', i: s.mode === 'metro' ? 'metro' : 'rail', lat: s.lat, lon: s.lon, w: 0 })),
-    ...osm.places.map(p => ({ n: p[0], k: p[1], lat: p[2], lon: p[3], w: p[1] === 'Area' ? 1 : 2 })),
-    ...osm.venues.map(v => ({ n: v[0], k: CAT[v[1]], i: v[1], lat: v[2], lon: v[3], w: 3 })),
-    { n: 'Lokmanya Tilak Terminus (LTT)', k: 'Railway terminus', i: 'rail', lat: 19.0695, lon: 72.8920, w: 1 },
-    { n: 'Bandra Terminus', k: 'Railway terminus', i: 'rail', lat: 19.0627, lon: 72.8413, w: 1 },
-  ].map(p => ({ ...p, l: plain(p.n + ' ' + (ALSO[p.n] || '')) })).map(p => ({ ...p, t: p.l.split(' '), c: p.l.replace(/ /g, '') }));
-  // Letters that must change to turn a into b. Two swapped neighbours count as one mistake.
-  function typos(a, b, max) {
-    if (Math.abs(a.length - b.length) > max) return 9;
-    let p2, p = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
-      const r = [i];
-      for (let j = 1; j <= b.length; j++) {
-        r[j] = Math.min(p[j] + 1, r[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1]));
-        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) r[j] = Math.min(r[j], p2[j - 2] + 1);
-      }
-      p2 = p; p = r;
-    }
-    return p[b.length];
-  }
-  const near = (q, p) => { const max = q.length >= 7 ? 2 : q.length >= 4 ? 1 : 0; return Math.min(9, ...p.t.map(w => Math.min(typos(q, w, max), w.length > q.length ? typos(q, w.slice(0, q.length), max) : 9))) <= max; };
-  function find(q) {
-    q = plain(q); if (!q) return []; const words = q.split(' '), c = q.replace(/ /g, '');
-    const rank = list => list.sort((a, b) => (a.c.startsWith(c) ? 0 : 4) + a.w - (b.c.startsWith(c) ? 0 : 4) - b.w || a.l.length - b.l.length).slice(0, 8);
-    const exact = INDEX.filter(p => p.c.includes(c) || words.every(w => p.l.includes(w)));
-    if (exact.length) return rank(exact);
-    // Nothing spelled that way, so allow a mistake or two: "goregoan" finds Goregaon.
-    const score = p => typos(c, p.c.slice(0, c.length), 3) + p.w / 4;
-    return INDEX.filter(p => words.every(w => p.l.includes(w) || near(w, p))).map(p => [score(p), p]).sort((a, b) => a[0] - b[0] || a[1].l.length - b[1].l.length).slice(0, 8).map(x => x[1]);
-  }
+  const { find } = MH_PLACES(net, osm);
 
   // ---------- state ----------
   let uid = 1;
@@ -129,6 +95,27 @@
     update(); go('results', true);
   };
 
+  // ---------- the signed-in person ----------
+  // Their name and usual limits go in the first row, saved places top the place search, and saved friends are one tap away.
+  let me = null, login = false, sample = false;
+  function usual() { const p = state.people[0]; if (!me || room || code || sample || !p || p.name || p.lat != null) return; Object.assign(p, structuredClone(me.settings), { name: me.user.name }); }
+  const regular = f => ({ name: f.name, place: f.place, lat: f.lat, lon: f.lon }), known = (list, n) => list.some(x => x.name.trim().toLowerCase() === n.trim().toLowerCase());
+  const unsaved = () => state.people.slice(1).filter(p => p.name.trim() && p.lat != null && !known(me.friends, p.name));
+  function renderRegulars() {
+    const box = $('#regulars'), left = me && !room && !code && !sample ? me.friends.filter(f => !known(state.people, f.name)) : [], space = me && MAX - state.people.filter(p => p.name || p.lat != null).length > 0, add = space ? left : [], more = me && !room && !code && !sample && unsaved().length > 0 && me.friends.length < 12;
+    box.hidden = !add.length && !more;
+    box.innerHTML = (add.length ? '<span>Your group</span>' + add.map(f => `<button type="button" class="chip" data-friend="${esc(f.name)}" aria-label="Add ${esc(f.name)}">${esc(f.name)}</button>`).join('') + (add.length > 1 ? '<button type="button" class="chip" data-friend="">Add all</button>' : '') : '') + (more ? '<button type="button" class="text" data-keep>Save these friends</button>' : '');
+  }
+  $('#regulars').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('keep' in b.dataset) { b.disabled = true; const list = [...me.friends, ...unsaved().map(p => regular({ ...p, name: p.name.trim() }))].slice(0, 12); try { await MH_ME.call('PUT', '/friends', { list }); me.friends = list; toast('Saved to your usual group'); } catch (x) { toast(x.message); } return renderRegulars(); }
+    for (const f of me.friends) if ((b.dataset.friend === '' || b.dataset.friend === f.name) && !known(state.people, f.name)) {
+      let p = state.people.slice(1).find(p => !p.name && p.lat == null); if (!p) { if (state.people.length >= MAX) break; state.people.push(p = person('')); } Object.assign(p, regular(f));
+    }
+    renderPeople(); update();
+  };
+  MH_ME.ready.then(a => { login = a.login; if (!a.user) return; me = a; if (!room && !code) { usual(); renderPeople(); } });
+
   // ---------- people ----------
   const initial = p => /^Person \d$/.test(p.name) ? p.name.slice(-1) : esc((p.name || '').trim()[0] || String(state.people.indexOf(p) + 1 || '·')).toUpperCase(), face = p => `<span class="face" style="--c:${p.color}" aria-hidden="true">${initial(p)}</span>`;
   const MODE = { rail: 'Local train', metro: 'Metro', hire: 'Auto or taxi', car: 'Own car', bike: 'Two-wheeler' }, open = new Set();
@@ -136,16 +123,17 @@
   function renderPeople() {
     $('#people').innerHTML = state.people.map((p, i) => { const n = esc(p.name || 'this person'); return `<li class="person" data-id="${p.id}" style="--c:${p.color}">
       <div class="main">${face(p)}<input data-f="name" value="${esc(p.name)}" placeholder="${i || room ? 'Friend' : 'You'}" aria-label="Name" maxlength="24" autocomplete="off">
-      <div class="combo"><input data-f="place" value="${esc(p.place)}" placeholder="${i ? 'Starting from' : 'Station, area or college'}" aria-label="Where ${n} starts" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off"><ul role="listbox" hidden></ul></div>
+      <div class="combo"><input data-f="place" value="${esc(p.place)}" placeholder="${i ? 'Starting from' : 'Station or area'}" aria-label="Where ${n} starts" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off" autocorrect="off" spellcheck="false"><ul role="listbox" hidden></ul></div>
       <button class="modes" data-a="edit" type="button" aria-expanded="${open.has(p.id)}" aria-label="Travel options for ${n}" title="Travel options">${Object.keys(MODE).filter(k => p.modes[k]).slice(0, 3).map(k => I[k]).join('') || I.walk}</button></div>
       ${open.has(p.id) ? `<div class="prefs"><p>Happy to take</p><div class="toggles">${Object.entries(MODE).map(([k, t]) => `<label><input type="checkbox" data-m="${k}" ${p.modes[k] ? 'checked' : ''}>${I[k]}${t}</label>`).join('')}</div>
       <div class="limits"><label>Longest trip (min)<input data-n="maxTime" type="number" min="10" max="240" step="5" value="${p.maxTime}"></label><label>Total budget (₹)<input data-n="budget" type="number" min="0" step="50" value="${p.budget}"></label>
       <label>Most walking (km)<input data-n="maxWalk" type="number" min="0.2" max="5" step="0.1" value="${p.maxWalk}"></label><label>Most changes<input data-n="maxChanges" type="number" min="0" max="6" value="${p.maxChanges}"></label></div>
-      ${room || state.people.length < 2 ? '' : `<button class="text" data-a="remove" type="button">Remove ${n}</button>`}</div>` : ''}${room ? `<label class="hide"><input type="checkbox" data-h ${p.hidden ? 'checked' : ''}>Hide my start and route from the group</label>` : ''}</li>`; }).join('');
-    $('#add').disabled = state.people.length >= MAX; $('#clear').hidden = !!room || !state.people.some(p => p.lat != null || p.name); $('#plan-err').textContent = '';
+      ${room || state.people.length < 2 ? '' : `<button class="text" data-a="remove" type="button">Remove ${n}</button>`}</div>` : ''}${room ? `<label class="hide"><input type="checkbox" data-h ${p.hidden ? 'checked' : ''}><span>Hide my start and route from the group<small>Others see a rough time only. Show it for the fairest result.</small></span></label>` : ''}</li>`; }).join('');
+    $('#add').disabled = state.people.length >= MAX; $('#clear').hidden = !!room || !state.people.some(p => p.lat != null || p.name); $('#plan-err').textContent = ''; renderRegulars();
   }
   // After choosing a place from the list, move on to the next person still missing one.
   function pickPlace(p, o) {
+    if (o.friend && !p.name) p.name = o.friend;
     setPlace(p, o);
     const next = state.people.find(x => x.lat == null), row = id => P.querySelector(`[data-id="${id}"]`);
     if (next) row(next.id).querySelector('[data-f=place]').focus();
@@ -155,10 +143,13 @@
   const who = el => state.people.find(p => String(p.id) === el.closest('.person').dataset.id);
   let hits = [], active = -1;
   function list(input) {
-    const ul = input.nextElementSibling, q = input.value.trim(), typed = q && q !== who(input).place, found = typed ? find(q) : [];
-    hits = [...found, ...(typed && found.length ? [] : [{ act: 'gps', n: 'Use current location', i: 'gps', k: '' }, ...(hasMap ? [{ act: 'pick', n: 'Pick on the map', i: 'pin', k: '' }] : [])])];
+    const ul = input.nextElementSibling, q = input.value.trim(), typed = q && q !== who(input).place, p = who(input), own = room || p === state.people[0];
+    // Saved places for yourself, saved friends for everyone else. Typing "home" finds them too.
+    const mine = !me ? [] : (own ? me.places : me.friends.filter(f => !known(state.people.filter(x => x !== p), f.name) && (!p.name || known([p], f.name)))).filter(s => !typed || s.name.toLowerCase().startsWith(q.toLowerCase())).map(s => ({ n: s.place, label: s.name, k: esc(s.place), lat: s.lat, lon: s.lon, i: 'pin', friend: own ? null : s.name }));
+    const found = [...mine, ...(typed ? find(q) : [])];
+    hits = [...found, ...(typed && found.length ? [] : [...(isSecureContext && navigator.geolocation ? [{ act: 'gps', n: 'Use current location', i: 'gps', k: '' }] : []), ...(hasMap ? [{ act: 'pick', n: 'Pick on the map', i: 'pin', k: '' }] : [])])];
     active = typed && found.length ? 0 : -1; ul.hidden = false; input.setAttribute('aria-expanded', true);
-    ul.innerHTML = (typed && !found.length ? `<li class="none">Nothing called "${esc(q)}". Try the nearest station.</li>` : '') + hits.map((o, i) => `<li role="option" data-i="${i}" aria-selected="${i === active}">${I[o.i] || I.pin}<span>${esc(o.n)}</span><small>${o.k}</small></li>`).join('');
+    ul.innerHTML = (typed && !found.length ? `<li class="none">Nothing called "${esc(q)}". Try the nearest station.</li>` : '') + hits.map((o, i) => `<li role="option" data-i="${i}" aria-selected="${i === active}">${I[o.i] || I.pin}<span>${esc(o.label || o.n)}</span><small>${o.k}</small></li>`).join('');
   }
   function take(p, h) {
     if (!h.act) return pickPlace(p, h); document.activeElement.blur();
@@ -175,8 +166,12 @@
     if ('h' in t.dataset) { p.hidden = t.checked; update(); }
     if (t.dataset.m) { p.modes[t.dataset.m] = t.checked; t.closest('.person').querySelector('.modes').innerHTML = Object.keys(MODE).filter(k => p.modes[k]).slice(0, 3).map(k => I[k]).join('') || I.walk; update(); }
   });
-  P.addEventListener('focusin', e => { if (e.target.dataset.f === 'place') { e.target.select(); list(e.target); } });
-  P.addEventListener('focusout', e => { const t = e.target; if (t.dataset.f === 'place') { t.nextElementSibling.hidden = true; t.setAttribute('aria-expanded', false); t.value = who(t).place; } });
+  P.addEventListener('focusin', e => {
+    if (e.target.dataset.f !== 'place') return; e.target.select(); list(e.target);
+    // On a phone the keyboard covers half the screen. Move the box to the top so the suggestions stay in view.
+    const box = e.target; if (small.matches && matchMedia('(pointer: coarse)').matches) setTimeout(() => { if (document.activeElement === box) scrollTo({ top: scrollY + box.closest('.main').getBoundingClientRect().top - 12 }); }, 300);
+  });
+  P.addEventListener('focusout', e => { const t = e.target; if (t.dataset.f === 'place') { t.nextElementSibling.hidden = true; t.setAttribute('aria-expanded', false); const p = who(t); if (p) t.value = p.place; } });
   P.addEventListener('mousedown', e => { const li = e.target.closest('.combo li'); if (li) { e.preventDefault(); if (li.dataset.i) take(who(li), hits[li.dataset.i]); } });
   P.addEventListener('keydown', e => {
     const t = e.target; if (t.dataset.f !== 'place' || t.nextElementSibling.hidden) return;
@@ -190,7 +185,7 @@
     if (a === 'remove') { state.people = state.people.filter(x => x !== p); renderPeople(); update(); }
   });
   $('#add').onclick = () => { state.people.push(person('')); renderPeople(); update(); P.lastElementChild.querySelector('[data-f=place]').focus(); };
-  $('#clear').onclick = () => { blank(); sample = false; open.clear(); renderPeople(); update(); };
+  $('#clear').onclick = () => { blank(); sample = false; usual(); open.clear(); renderPeople(); update(); };
   $('#example button').onclick = () => { sampleGroup(); sample = true; renderPeople(); update(); go('results', true); };
 
   // ---------- plan inputs ----------
@@ -221,7 +216,7 @@
 
   function why(r) {
     const g = res.group, i = r.journeys.findIndex(j => j.min === r.m.longest), f = res.baselines.fastest, out = [];
-    out.push(`The longest trip is ${r.m.longest} min (${esc(g[i].name)}), and the average is ${Math.round(r.m.average)} min.`);
+    out.push(`The longest trip is ${about(r)}${r.m.longest} min (${esc(g[i].name)}), and the average is ${about(r)}${Math.round(r.m.average)} min.`);
     if (f.area.id !== r.area.id) {
       const k = f.journeys.findIndex(j => j.min === f.m.longest), extra = r.m.total - f.m.total, save = f.m.longest - r.m.longest;
       if (save > 0) out.push(`${esc(f.area.name)} would save the group ${extra} min in total, but ${esc(g[k].name)} would travel ${f.m.longest} min.`);
@@ -234,13 +229,15 @@
     return `<div class="bar" aria-hidden="true">${j.legs.map(l => l.type === 'ride' ? seg('wait', l.wait) + seg('ride', l.min, l.line.mode === 'metro' ? 'metro' : 'rail', calm(l.line.color)) : seg(l.type, l.min, l.type)).join('')}</div>`;
   }
   const spot = (x, dest) => x.line ? esc(x.name) + (x.line.mode === 'metro' ? ' metro' : ' station') : dest;
+  // Fast or slow: from the real train when there is one, otherwise from the line we planned with.
+  const pace = l => l.dep != null ? (/^(WR|CR)-/.test(l.line.id) ? l.skips ? ' fast' : ' slow' : '') : /Fast|Slow/.test(l.line.service) ? ' ' + l.line.service.toLowerCase() : '';
   function steps(j, destName) {
     let t = E.times(j, when()).leave; const out = [], tick = m => { t = new Date(t.getTime() + m * 6e4); };
     for (const l of j.legs) {
       const start = t;
       if (l.type === 'ride') {
-        const s = l.line.stops, up = l.to.seq > l.from.seq, key = l.line.mode + ':' + s[up ? s.length - 1 : 0], n = l.stops.length - 1, kind = /Fast|Slow/.test(l.line.service) ? ' ' + l.line.service.toLowerCase() : '';
-        out.push([start, `${l.line.name}${kind} to ${esc(l.to.name)}`, `From ${esc(l.from.name)}, towards ${esc(osm.stations[key][0])}. ${n} stop${n > 1 ? 's' : ''}, ${Math.round(l.min)} min, after a wait of about ${Math.max(1, Math.round(l.wait))} min. ${l.fare ? 'Ticket about ' + rs(l.fare) + '.' : 'Same ticket.'}`, calm(l.line.color), l.line.mode === 'metro' ? 'metro' : 'rail']);
+        const s = l.line.stops, up = l.to.seq > l.from.seq, key = l.line.mode + ':' + s[up ? s.length - 1 : 0], n = l.stops.length - 1, kind = pace(l), real = l.dep != null, wait = Math.round(l.wait);
+        out.push([real && !l.every ? new Date(t.getTime() + l.wait * 6e4) : start, `${l.line.name}${kind} to ${esc(l.to.name)}`, `From ${esc(l.from.name)}, towards ${esc(real ? l.towards : osm.stations[key][0])}. ${n} stop${n > 1 ? 's' : ''}, ${Math.round(l.min)} min${real ? `. ${l.every ? `One about every ${Math.round(l.every)} min` : `Arrives ${clock(new Date(t.getTime() + (l.wait + l.min) * 6e4))}${wait >= 8 ? `, after a ${wait} min wait` : ''}`}.` : `, after a wait of about ${Math.max(1, wait)} min.`} ${l.fare ? 'Ticket about ' + rs(l.fare) + '.' : 'Same ticket.'}`, calm(l.line.color), l.line.mode === 'metro' ? 'metro' : 'rail']);
         tick(l.min + l.wait);
       } else {
         if (l.min >= 1) {
@@ -251,42 +248,46 @@
         tick(l.min);
       }
     }
-    out.push([t, `Arrive at ${destName}`, '', '', 'pin']);
+    out.push([t, `Arrive at ${destName}`, j.early >= 10 ? `${Math.round(j.early) + MH.ARRIVE_EARLY} min before you meet. The next train is too late.` : '', '', 'pin']);
     return `<ol class="steps">${out.map(([a, b, c, col, ic]) => `<li class="${ic === 'pin' ? 'end' : ic}" ${col ? `style="--c:${col}"` : ''}><span class="g">${I[ic]}</span><time>${clock(a)}</time><b>${b}</b>${c ? `<small>${c}</small>` : ''}</li>`).join('')}</ol>`;
   }
   // OpenStreetMap writes hours as "Mo-Fr 07:00-21:00". Make that readable without changing the meaning.
   const DAYS = { Mo: 'Mon', Tu: 'Tue', We: 'Wed', Th: 'Thu', Fr: 'Fri', Sa: 'Sat', Su: 'Sun', PH: 'holidays' };
   const hours = h => h === '24/7' ? 'Open 24 hours' : esc(h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/gi, d => DAYS[d] || DAYS[d[0].toUpperCase() + d[1].toLowerCase()]).replace(/\b(mon|tue|wed|thu|fri|sat|sun)\b/g, d => d[0].toUpperCase() + d.slice(1)).replace(/^Mon-Sun(, ?holidays)? ?/, 'Daily ').replace(/,(?=\S)/g, ', ').replace(/\boff\b/g, 'closed'));
+  // When a friend hides their start, group numbers are based on their rough area, so they are marked as rough.
+  const blurry = r => r.journeys.some(j => j && j.hidden), about = r => blurry(r) ? 'about ' : '';
   const routeName = j => j.names ? j.names.join(', ') || 'Walk' : j.hidden ? '' : j.kind === 'transit' ? [...new Set(j.legs.filter(l => l.type !== 'walk').map(l => l.type === 'ride' ? l.line.name : l.label))].join(', ') : j.kind === 'walk' ? 'Walk' : j.legs[0].label;
 
   function detail(r) {
     const js = current(), destName = state.venue ? state.venue.name : r.area.name, D = esc(destName), end = new Date(when().getTime() + state.hours * 36e5);
     if (js.some(j => !j)) return `<div class="note">Someone in the group has no route to ${D} within their settings. Pick another place.</div>` + places(r);
     const m = E.measure(js), max = Math.max(m.longest, ...res.top.map(t => t.m.longest)), g = res.group;
+    const homes = js.map(j => j.hidden ? null : E.home(j, end)), stranded = homes.map((h, i) => h && h.last && !h.by ? `<li>${esc(g[i].name)}: leave by ${clock(h.last.leave)}, or take a taxi home</li>` : '').join('');
     const bad = js.flatMap((j, i) => j.issues.map(x => `<li>${esc(g[i].name)}: ${x.text}</li>`));
     const query = state.venue ? `${state.venue.lat},${state.venue.lon}` : `${r.area.lat},${r.area.lon}`;
-    const all = js.map(j => j.fare * 2 + state.spend), range = a => Math.min(...a) === Math.max(...a) ? rs(a[0]) : `${rs(Math.min(...a))}–${Math.round(Math.max(...a)).toLocaleString('en-IN')}`;
-    return `<div class="facts"><div><b>${m.longest} min</b><span>longest trip</span></div><div><b>${Math.round(m.average)} min</b><span>average trip</span></div><div><b>${range(js.map(j => j.fare))}</b><span>fare, one way</span></div><div><b>${range(all)}</b><span>each, all in</span></div></div>
+    const soft = js.some(j => j.hidden), shown = js.filter(j => !j.hidden), all = shown.map(j => j.fare * 2 + state.spend), range = a => Math.min(...a) === Math.max(...a) ? rs(a[0]) : `${rs(Math.min(...a))}–${Math.round(Math.max(...a)).toLocaleString('en-IN')}`;
+    return `<div class="facts"><div><b>${m.longest} min</b><span>${soft ? 'longest, about' : 'longest trip'}</span></div><div><b>${Math.round(m.average)} min</b><span>${soft ? 'average, about' : 'average trip'}</span></div>${shown.length ? `<div><b>${range(shown.map(j => j.fare))}</b><span>${soft && shown.length === 1 ? 'your fare, one way' : 'fare, one way'}</span></div><div><b>${range(all)}</b><span>${soft && shown.length === 1 ? 'you, all in' : 'each, all in'}</span></div>` : ''}</div>
       ${bad.length ? `<div class="note">Over someone's limit here:<ul>${bad.join('')}</ul></div>` : ''}
+      ${stranded ? `<div class="note">The last train home goes before you finish at ${clock(end)}:<ul>${stranded}</ul></div>` : ''}
       <p class="why">${why(r)}</p>${ballot(r)}
       <h3>${state.venue ? `Getting to ${D}` : 'How everyone gets there'}</h3>
-      ${js.map((j, i) => { const back = new Date(end.getTime() + j.min * 6e4), late = back.getHours() < 5 || back.getHours() >= 23; return `<details class="trip" data-k="${esc(g[i].id)}"><summary>${face(g[i])}<span class="nm"><b>${esc(g[i].name)}</b><small>Leave ${clock(E.times(j, when()).leave)}</small></span><span class="cost"><b>${j.min} min</b><small>${rs(j.fare)}</small></span>${I.down}${bar(j, max)}</summary>
-        ${j.hidden ? '<p class="foot mute">This person keeps their start and route private.</p>' : steps(j, D)}
-        <p class="foot mute">${rs(j.fare * 2 + state.spend)} for the outing: ${rs(j.fare * 2)} travel both ways, ${rs(state.spend)} there. Home by about ${clock(back)}.${late ? ' That is late, so check the last train.' : ''}${j.alternatives.length ? ` Other ways: ${j.alternatives.map(a => `${routeName(a)}, ${a.min} min, ${rs(a.fare)}`).join('; ')}.` : ''}</p></details>`; }).join('')}
+      ${js.map((j, i) => { const h = homes[i], back = h && h.by || new Date(end.getTime() + j.min * 6e4), late = back.getHours() < 5 || back.getHours() >= 23; return `<details class="trip" data-k="${esc(g[i].id)}"><summary>${face(g[i])}<span class="nm"><b>${esc(g[i].name)}</b><small>${j.hidden ? 'Start hidden' : 'Leave ' + clock(E.times(j, when()).leave)}</small></span><span class="cost"><b>${j.hidden ? 'About ' : ''}${j.min} min</b>${j.hidden ? '' : `<small>${rs(j.fare)}</small>`}</span>${I.down}${bar(j, max)}</summary>
+        ${j.hidden ? `<p class="foot mute">${esc(g[i].name)} keeps their start private, so this is a rough time from their part of the city. They see their own route, fare and leaving time.</p>` : `${steps(j, D)}
+        <p class="foot mute">${rs(j.fare * 2 + state.spend)} for the outing: ${rs(j.fare * 2)} travel both ways, ${rs(state.spend)} there. ${h && !h.by ? 'No train home by this route when you finish.' : `Home by about ${clock(back)}.`}${h && h.last ? ` Last ${h.last.metro ? 'metro' : 'train'} home this way: leave by ${clock(h.last.leave)}.` : !h && late && j.kind === 'transit' ? ' That is late, so check the last train.' : ''}${j.alternatives.length ? ` Other ways: ${j.alternatives.map(a => `${routeName(a)}, ${a.min} min, ${rs(a.fare)}`).join('; ')}.` : ''}</p>`}</details>`; }).join('')}
       ${places(r)}
       <details class="more" data-k="more"><summary>Compare the options${I.down}</summary>${scoreNote(r)}${compare()}</details>
       <div class="dock"><button type="button" class="${room && !room.final ? 'line wide' : 'solid'}" data-share="wa">Share on WhatsApp</button><button type="button" class="line" data-share="copy" aria-label="Copy plan" title="Copy plan">${I.copy}</button><a class="line" target="_blank" rel="noopener" aria-label="Open in Google Maps" title="Open in Google Maps" href="https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=transit">${I.map}</a></div>`;
   }
   function places(r) {
     return `<h3>Places in ${esc(r.area.name)}</h3><ul class="venues">${r.venues.list.map(v => { const on = !!state.venue && state.venue.id === v.id, p = SHOTS.venues[v.name]; return `<li><button type="button" class="venue" data-v="${v.id}" aria-pressed="${on}">${shot(v)}<span><b>${esc(v.name)}</b><small>${v.cuisine ? esc(v.cuisine[0].toUpperCase() + v.cuisine.slice(1)) : CAT[v.cat]}${v.wheelchair === 'yes' ? ', wheelchair access' : ''}</small><small>${v.hours ? hours(v.hours) : 'Hours not listed'}</small></span><span class="far">${dist(v.km)}<span class="tick">${I.check}</span></span></button>
-      ${on ? `<div class="vlinks"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.name + ', ' + r.area.name + ', Mumbai')}">Ratings and photos on Google Maps${I.out}</a>${p ? `<span class="mute">Photo: ${esc(p[2] || 'Wikimedia Commons')}, <a target="_blank" rel="noopener" href="${esc(p[1])}">${esc(p[3])}</a></span>` : ''}</div>` : ''}</li>`; }).join('')}</ul>
+      ${on ? `<div class="vlinks"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.name + ', ' + r.area.name + ', Maharashtra')}">Ratings and photos on Google Maps${I.out}</a>${p ? `<span class="mute">Photo: ${esc(p[2] || 'Wikimedia Commons')}, <a target="_blank" rel="noopener" href="${esc(p[1])}">${esc(p[3])}</a></span>` : ''}</div>` : ''}</li>`; }).join('')}</ul>
       <p class="mute">${r.venues.count > r.venues.list.length ? `Showing ${r.venues.list.length} of ${r.venues.count}. ` : ''}We don't have ratings or menu prices. Pick a place to check them on Google Maps.</p>`;
   }
   function compare() {
     const rows = [], seen = new Set(), add = (r, tag) => { const k = r.area.id; if (seen.has(k)) { rows.find(x => x.r.area.id === k).tags.push(tag); return; } seen.add(k); rows.push({ r, tags: [tag] }); };
     add(res.top[0], 'Our pick'); add(res.baselines.midpoint, 'Middle of the map'); add(res.baselines.fastest, 'Lowest total time');
     const longest = Math.min(...rows.map(x => x.r.m.longest));
-    const side = [['Longest trip', r => r.m.longest, ' min'], ['Average trip', r => Math.round(r.m.average), ' min'], ['Shortest trip', r => r.m.shortest, ' min', 1], ['Fares, whole group one way', r => r.m.totalFare, '₹'], ['Changes, whole group', r => r.m.changes, ''], ['Walking, whole group', r => +r.m.walkKm.toFixed(1), ' km'], ['Matching places', r => r.venues.count, '', 1]];
+    const side = [['Longest trip', r => r.m.longest, ' min'], ['Average trip', r => Math.round(r.m.average), ' min'], ['Shortest trip', r => r.m.shortest, ' min', 1], ['Fares, whole group one way', r => r.m.totalFare, '₹'], ['Changes, whole group', r => r.m.changes, ''], ['Walking, whole group', r => +r.m.walkKm.toFixed(1), ' km'], ['Matching places', r => r.venues.count, '', 1]].filter(([t]) => !(res.top.some(blurry) && /whole group/.test(t)));
     return `<h3>Side by side</h3><div class="tablewrap"><table><thead><tr><th></th>${res.top.map(r => `<th>${esc(r.area.name)}</th>`).join('')}</tr></thead><tbody>${side.map(([t, f, u, plain]) => { const v = res.top.map(f), best = Math.min(...v), tie = v.every(x => x === best); return `<tr><th scope="row">${t}</th>${v.map(x => `<td class="${!plain && !tie && x === best ? 'best' : ''}">${u === '₹' ? rs(x) : x + u}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
     <h3>Compared with simpler methods</h3><div class="tablewrap"><table><thead><tr><th>Method</th><th>Area</th><th>Longest trip</th><th>Total</th></tr></thead><tbody>${rows.map(({ r, tags }) => `<tr><th scope="row">${tags.join(', ')}</th><td>${esc(r.area.name)}</td><td class="${r.m.longest === longest ? 'best' : ''}">${r.m.longest} min</td><td>${r.m.total} min</td></tr>`).join('')}</tbody></table></div>`;
   }
@@ -300,14 +301,14 @@
     const T = { time: 'travel time', budget: 'budget', walk: 'walking', changes: 'changes' }, n = res.group.length, count = ['', 'One', 'Two', 'Three'];
     if (!res.top.length) {
       const names = [...new Set(res.skipped.unreachable.flatMap(u => u.who))]; stripKey = '';
-      R1.innerHTML = `<div id="r-head"><h2>No spot works yet</h2><p>${names.length ? `We couldn't find a route for ${names.map(esc).join(' and ')}. Try allowing autos and taxis, or a longer walk.` : 'No area has a place for this activity. Try another one.'}</p></div>`; drawMap(); return;
+      R1.innerHTML = `<div id="r-head"><h2>No spot works yet</h2><p>${names.length ? `We couldn't find a route for ${names.map(esc).join(' and ')}. Try another time, since trains stop late at night. Or allow autos and taxis, or a longer walk.` : 'No area has a place for this activity. Try another one.'}</p></div>`; drawMap(); return;
     }
     if (!$('#r-detail')) { stripKey = ''; R1.innerHTML = '<div id="r-head"></div><div class="strip"></div><p class="credit"></p><div id="r-detail"></div>'; fresh = true; }
     const cl = res.conflicts.slice(0, 3).map(c => `<li>${esc(c.who)}'s ${T[c.type]} limit (${c.areas} of ${res.total} areas)</li>`).join('');
     $('#r-head').innerHTML = finalNote() + (!res.feasible ? `<h2>Nothing fits everyone yet</h2><p>These come closest. What gets in the way most:</p><div class="note"><ul>${cl}</ul></div>` : res.feasible < 3 ? `<h2>${count[res.feasible]} fair spot${res.feasible > 1 ? 's' : ''} for the ${n} of you</h2><p>The rest go over someone's limit, but come close.</p>` : `<h2>Three fair spots for the ${n} of you</h2>`);
     // Photos stay in place between updates so choosing another area can glide open.
     const key = JSON.stringify(res.top.map(r => [r.area.id, r.m.longest, r.compromise, room && votesFor(x => x.area === r.area.id).map(p => p.id)])), strip = $('.strip');
-    if (key !== stripKey) { stripKey = key; strip.innerHTML = res.top.map((r, i) => `<button type="button" class="pick" data-i="${i}" aria-label="${esc(r.area.name)}, longest trip ${r.m.longest} minutes${r.compromise ? ', over a limit' : ''}">${img(SHOTS.areas[r.area.id])}<span class="t">${r.m.longest} min<span> ${r.compromise ? 'max, over a limit' : 'at most'}</span></span>${tally(r)}<span class="cap"><i lang="mr">${esc((net.AREAS.find(a => a.id === r.area.id) || {}).mr || '')}</i>${esc(r.area.name)}</span><span class="side">${esc(r.area.name)}</span></button>`).join(''); }
+    if (key !== stripKey) { stripKey = key; strip.innerHTML = res.top.map((r, i) => `<button type="button" class="pick" data-i="${i}" aria-label="${esc(r.area.name)}, longest trip ${about(r)}${r.m.longest} minutes${r.compromise ? ', over a limit' : ''}">${img(SHOTS.areas[r.area.id])}<span class="t">${blurry(r) ? '~' : ''}${r.m.longest} min<span> ${r.compromise ? 'max, over a limit' : 'at most'}</span></span>${tally(r)}<span class="cap"><i lang="mr">${esc((net.AREAS.find(a => a.id === r.area.id) || {}).mr || '')}</i>${esc(r.area.name)}</span><span class="side">${esc(r.area.name)}</span></button>`).join(''); }
     [...strip.children].forEach((b, i) => b.setAttribute('aria-pressed', i === state.area));
     const r = res.top[state.area], ph = SHOTS.areas[r.area.id]; $('.credit').innerHTML = ph ? `Photo: <a href="${esc(ph[1])}" target="_blank" rel="noopener">${esc(ph[2] || 'Wikimedia Commons')}, ${esc(ph[3])}</a>` : '';
     const D = $('#r-detail'); D.classList.remove('swap'); D.innerHTML = detail(r); if (fresh) { void D.offsetWidth; D.classList.add('swap'); }
@@ -326,7 +327,7 @@
   function way(j, dest) {
     const rides = j.legs.some(l => l.type === 'ride'), out = [], at = x => x.name + (x.line.mode === 'metro' ? ' metro' : '');
     j.legs.forEach((l, i) => {
-      if (l.type === 'ride') return out.push(`${l.line.name}${/Fast|Slow/.test(l.line.service) ? ' ' + l.line.service.toLowerCase() : ''} to ${at(l.to)}`);
+      if (l.type === 'ride') return out.push(`${l.line.name}${pace(l)} to ${at(l.to)}`);
       if (l.min < 1 || (l.change && l.from.key === l.to.key)) return;
       const how = l.type === 'walk' ? 'walk' : l.label.toLowerCase();
       out.push(l.change ? `walk across to ${at(l.to)}` : rides && i === 0 ? `${how} to the station` : `${how} to ${dest} (${dist(l.km)})`);
@@ -336,7 +337,7 @@
   // Starting points are left out on purpose: the plan is for the whole group chat. WhatsApp shows *text* as bold.
   function planText(wa) {
     const r = res.top[state.area], js = current(), w = when(), name = state.venue ? `${state.venue.name}, ${r.area.name}` : r.area.name, d = state.venue || r.area, b = x => wa ? `*${x.replace(/\*/g, '')}*` : x;
-    const row = (j, i) => { const n = b(res.group[i].name + ':'); if (!j) return `${n} no route found`; const go = j.hidden ? '' : way(j, d.name); return `${n} leave ${clock(E.times(j, w).leave)}, about ${j.min} min, ${rs(j.fare)}${go ? '\n' + go : ''}`; };
+    const row = (j, i) => { const n = b(res.group[i].name + ':'); if (room && res.group[i].me && res.group[i].hidden) return `${n} keeps their time private`; if (!j) return `${n} no route found`; if (j.hidden) return `${n} about ${j.min} min`; const go = way(j, d.name); return `${n} leave ${clock(E.times(j, w).leave)}, about ${j.min} min, ${rs(j.fare)}${go ? '\n' + go : ''}`; };
     return [b(`Meeting at ${name}`), `${w.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clock(w)}`, js.map(row).join('\n\n'), `Map: https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}\nTimes and fares are estimates. Planned with MeetHalfway.`].join('\n\n').replace('\n\n', '\n');
   }
   let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2600); }
@@ -344,7 +345,7 @@
   // Works on http:// addresses too, where browsers switch the clipboard API off.
   async function copy(text, done) {
     try { await navigator.clipboard.writeText(text); return toast(done); } catch {}
-    const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select();
+    const t = document.createElement('textarea'); t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;opacity:0;font-size:16px'; document.body.append(t); t.select();
     let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove(); toast(ok ? done : 'Could not copy. Use WhatsApp instead.');
   }
   // Someone else's change redraws the results. Keep open directions and keyboard focus where they were.
@@ -360,7 +361,7 @@
   const code = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const planNow = () => ({ date: $('#date').value, time: $('#time').value, purpose: $('#purpose').value, hours: +$('#hours').value, spend: +$('#spend').value || 0, mode: state.mode, weights: state.weights });
   const details = p => ({ ...(p.lat != null ? { place: p.place, lat: p.lat, lon: p.lon } : {}), modes: p.modes, maxTime: p.maxTime, budget: p.budget, maxWalk: p.maxWalk, maxChanges: p.maxChanges, ...(room ? { name: p.name, hidden: p.hidden } : {}) });
-  const link = () => (lanUrl && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? lanUrl : location.origin) + '/?room=' + room.code;
+  const link = () => (lanUrl && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? lanUrl : location.origin) + '/plan?room=' + room.code;
 
   function save() { clearTimeout(saving); saving = setTimeout(async () => {
     const jobs = [['me', details(state.people[0])]]; if (room.organiser && !room.final) jobs.push(['plan', planNow()]);
@@ -371,7 +372,7 @@
     const n = ++fresh; let v;
     try { v = await R.view(code); } catch (e) { if (n === fresh) { if (e.status === 404) { if (stream) stream.close(); gone(e.message); } else if (!room) gone(e.message); else toast(e.message); } return; }
     if (n !== fresh || (room && v.joined && v.version < room.version)) return;
-    if (!v.joined) { room = null; return joinScreen(v); }
+    if (!v.joined) { room = null; await MH_ME.ready; return joinScreen(v); }
     show(v);
   }
   function show(v) {
@@ -399,7 +400,8 @@
     $('#roombar').hidden = false;
     $('#roombar').innerHTML = `<div class="top"><h2>${esc(room.title)}</h2><button type="button" class="text" data-r="leave">Leave</button></div>
       <p class="mute">Send this link. Anyone who opens it can join.</p><div class="linkbox"><input readonly value="${esc(link())}" aria-label="Invite link"><button type="button" class="solid" data-r="copy">Copy link</button><button type="button" class="line" data-r="wa">WhatsApp</button></div>
-      ${local ? '<p class="note plain">This link only opens on this computer. For friends on the same Wi-Fi, start the site with <b>node serve.cjs --lan</b>.</p>' : ''}`;
+      ${local ? '<p class="note plain">This link only opens on this computer. For friends on the same Wi-Fi, start the site with <b>node serve.cjs --lan</b>.</p>' : ''}
+      <p class="mute">Everything here is deleted ${room.organiser ? '2 days after the meetup, or <button type="button" class="text inline" data-r="wipe">delete the room now</button>' : '2 days after the meetup'}. <a href="/privacy">Privacy</a></p>`;
   }
   function renderOthers() {
     $('#others').hidden = false;
@@ -425,23 +427,26 @@
     const b = e.target.closest('[data-r]'); if (!b) return; const a = b.dataset.r;
     if (a === 'copy') copy(link(), 'Link copied');
     if (a === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(`Join "${room.title}" on MeetHalfway. Add where you're coming from and vote on where we meet: ${link()}`), '_blank', 'noopener');
-    if (a === 'leave' && await ask('Leave this room?', 'Your starting point and vote will be removed.', 'Leave')) { try { await R.remove(room.code, 'me'); location.href = '/'; } catch (x) { toast(x.message); } }
+    if (a === 'leave' && await ask('Leave this room?', 'Your name, starting point and vote are deleted from it.', 'Leave')) { try { await R.remove(room.code, 'me'); location.href = '/plan'; } catch (x) { toast(x.message); } }
+    if (a === 'wipe' && await ask('Delete this room?', "Everyone's names, starting points and votes are deleted now. This cannot be undone.", 'Delete room')) { try { await R.destroy(room.code); location.href = '/plan'; } catch (x) { toast(x.message); } }
     if (a === 'kick' && await ask('Remove this person?', 'Their starting point and vote go too. They can join again with the link.', 'Remove')) { try { await R.remove(room.code, b.dataset.id); } catch (x) { toast(x.message); } }
   }
   $('#roombar').addEventListener('click', roomClick); $('#others').addEventListener('click', roomClick);
-  function gone(msg) { room = null; document.body.classList.add('joining'); $('#join').hidden = false; $('#join').innerHTML = `<h2>We couldn't open this room</h2><p>${esc(msg)}.</p><p style="margin-top:20px"><a class="solid" href="/">Plan a new meetup</a></p>`; }
+  function gone(msg) { room = null; document.body.classList.add('joining'); $('#join').hidden = false; $('#join').innerHTML = `<h2>We couldn't open this room</h2><p>${esc(msg)}.</p><p style="margin-top:20px"><a class="solid" href="/plan">Plan a new meetup</a></p>`; }
   function joinScreen(v) {
     if (document.body.classList.contains('joining') && $('#join form')) return;
     document.body.classList.add('joining'); $('#join').hidden = false; const d = new Date(v.plan.date + 'T' + v.plan.time); drawMap();
     $('#join').innerHTML = `<h2>You're invited to ${esc(v.title)}</h2><p>${d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clock(d)}. ${MH.PURPOSES[v.plan.purpose].label}.</p><p class="mute">Already in: ${v.names.map(esc).join(', ')}</p>
-      ${v.full ? '<p class="note">This room is full.</p>' : `<form><label>Your name<input name="who" maxlength="24" required autocomplete="given-name"></label><p class="err" role="alert"></p><button class="solid">Join</button></form><p class="mute">Next you add where you're coming from. Your start and route stay hidden from the group unless you choose to show them.</p>`}`;
-    const f = $('#join form'); if (f) f.onsubmit = async e => { e.preventDefault(); f.querySelector('button').disabled = true; try { await R.join(code, { name: f.who.value }); await refresh(); } catch (x) { f.querySelector('.err').textContent = x.message; f.querySelector('button').disabled = false; } };
+      ${v.full ? '<p class="note">This room is full.</p>' : `<form><label>Your name<input name="who" maxlength="24" required autocomplete="given-name"></label><p class="err" role="alert"></p><button class="solid">Join</button></form><p class="mute">Next you add where you're coming from. Your start and route stay hidden from the group unless you choose to show them. <a href="/privacy">Privacy</a></p>`}`;
+    const f = $('#join form'); if (f && me) f.who.value = me.user.name;
+    if (!me && login) $('#join').insertAdjacentHTML('beforeend', `<p class="mute">Joined this room while logged in? <a href="/login?next=${encodeURIComponent(location.pathname + location.search)}">Log in</a> to open it.</p>`);
+    if (f) f.onsubmit = async e => { e.preventDefault(); f.querySelector('button').disabled = true; try { await R.join(code, { name: f.who.value, details: me ? me.settings : {} }); await refresh(); } catch (x) { f.querySelector('.err').textContent = x.message; f.querySelector('button').disabled = false; } };
   }
-  const dlg = $('#create'), form = dlg.querySelector('form'); let sample = false;
-  $('#invite').onclick = () => { form.who.value = ''; if (!sample) form.who.value = state.people[0] ? state.people[0].name : ''; form.querySelector('.err').textContent = ''; dlg.showModal(); };
+  const dlg = $('#create'), form = dlg.querySelector('form');
+  $('#invite').onclick = () => { form.who.value = ''; if (!sample) form.who.value = state.people[0] && state.people[0].name || (me ? me.user.name : ''); form.querySelector('.err').textContent = ''; dlg.showModal(); };
   dlg.querySelector('[data-close]').onclick = () => dlg.close();
   form.onsubmit = async e => { e.preventDefault(); const go = form.querySelector('.solid'); go.disabled = true;
-    try { const c = await R.create({ name: form.who.value, title: form.title.value, plan: planNow(), details: sample || !state.people[0] ? {} : details(state.people[0]) }); location.href = '/?room=' + c; }
+    try { const c = await R.create({ name: form.who.value, title: form.title.value, plan: planNow(), details: sample || !state.people[0] ? {} : details(state.people[0]) }); location.href = '/plan?room=' + c; }
     catch (x) { form.querySelector('.err').textContent = x.message; go.disabled = false; } };
 
 
@@ -450,7 +455,7 @@
   function theme(t) { document.documentElement.dataset.theme = t; const b = $('#theme'); b.innerHTML = t === 'dark' ? I.sun : I.moon; b.title = t === 'dark' ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-label', b.title); document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#131411' : '#F7F5F0'; if (hasMap) M.theme(t); }
   $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; theme(t); try { localStorage.setItem('mh-look', t); } catch {} };
   const K = { sourced: 'From a source', estimate: 'Estimated', unavailable: 'Not available' };
-  $('#sources').innerHTML = `<details class="more"><summary>Where the numbers come from${I.down}</summary><ul>${net.SOURCES.map(s => `<li><b>${s.what}.</b> ${K[s.kind]}: ${s.url ? `<a href="${s.url}" target="_blank" rel="noopener">${s.note}</a>` : s.note}</li>`).join('')}</ul><p class="mute">Map data collected ${osm.built}. Area photos from Wikimedia Commons.</p></details>`;
+  $('#sources').innerHTML = `<details class="more"><summary>Where the numbers come from${I.down}</summary><ul>${net.SOURCES.map(s => `<li><b>${s.what}.</b> ${K[s.kind]}: ${s.url ? `<a href="${s.url}" target="_blank" rel="noopener">${s.note}</a>` : s.note}</li>`).join('')}</ul><p class="mute">Map data collected ${osm.built}. Area photos from Wikimedia Commons.</p></details><p class="legal"><a href="/privacy">Privacy and deleting your data</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p>`;
   theme(saved === 'dark' ? 'dark' : 'light');
   renderModes();
   if (code) {
@@ -459,5 +464,5 @@
     R.info().then(i => { lanUrl = i.lanUrl; if (room) renderBar(); }, () => {});
     stream = R.listen(code, v => { if (!room || v > room.version) refresh(); });
     refresh();
-  } else { history.replaceState(null, ''); blank(); renderPeople(); update(); }
+  } else { history.replaceState(null, ''); blank(); renderPeople(); update(); if (/[?&]invite\b/.test(location.search)) MH_ME.ready.then(() => $('#invite').click()); }
 })();

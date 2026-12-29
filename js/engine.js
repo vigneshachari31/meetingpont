@@ -21,21 +21,28 @@
     comfortable: { label: 'Most comfortable', weights: { longest: 0.1, average: 0.2, fare: 0, comfort: 0.7 } },
   };
 
+  /* cats: which places count, main kind first. want: how many an area needs to be a good choice.
+     spots: compare named destinations (AREAS with 'only'), plus these areas. */
   const PURPOSES = {
-    hangout:  { label: 'Casual hangout', cats: ['cafe', 'restaurant', 'park', 'mall', 'beach'] },
-    cafe:     { label: 'Café', cats: ['cafe'] },
-    meal:     { label: 'Lunch or dinner', cats: ['restaurant', 'food_court'] },
+    hangout:  { label: 'Casual hangout', cats: ['cafe', 'restaurant', 'park', 'mall', 'beach'], want: 4 },
+    cafe:     { label: 'Café', cats: ['cafe'], want: 4 },
+    meal:     { label: 'Lunch or dinner', cats: ['restaurant', 'food_court'], want: 4 },
     movie:    { label: 'Movie', cats: ['cinema'] },
     shopping: { label: 'Shopping', cats: ['mall'] },
-    study:    { label: 'Group study', cats: ['library', 'cafe', 'coworking'] },
-    business: { label: 'Business meeting', cats: ['coworking', 'cafe'] },
-    outdoors: { label: 'Park or garden', cats: ['park'] },
-    beach:    { label: 'Beach', cats: ['beach'] },
-    sights:   { label: 'Sightseeing', cats: ['sight'] },
+    study:    { label: 'Group study', cats: ['library', 'cafe', 'coworking'], want: 4 },
+    business: { label: 'Business meeting', cats: ['coworking', 'cafe'], want: 4 },
+    outdoors: { label: 'Park or garden', cats: ['park', 'sight', 'cafe', 'restaurant'], spots: [] },
+    beach:    { label: 'Beach', cats: ['beach', 'cafe', 'restaurant'], spots: [] },
+    sights:   { label: 'Sightseeing', cats: ['sight', 'cafe', 'restaurant'], spots: ['colaba', 'churchgate'] },
   };
 
-  function createEngine(net, osm, roads) {
-    const lines = net.LINES, nodes = [], adj = [];
+  const TIMES = typeof module !== 'undefined' && module.exports ? require('./timetable.js') : root.MH_TIMETABLE;
+  const PLATFORM = 2;                // minutes to spare on the first platform
+
+  // timetable is optional: without it, or outside its dates, trains are estimated from typical running times and gaps.
+  function createEngine(net, osm, roads, timetable) {
+    const TT = timetable ? TIMES.createTimetable(timetable) : null;
+    const lines = net.LINES.map(l => { const t = TT && TT.typical[l.id]; return t ? { ...l, headway: t.headway, hop: t.hop } : l; }), nodes = [], adj = [];
     const lineById = Object.fromEntries(lines.map(l => [l.id, l]));
     for (const l of lines) l.stops.forEach((s, i) => {
       const key = l.mode + ':' + s, st = osm.stations[key];
@@ -48,7 +55,7 @@
     for (const id in byLine) {
       const a = byLine[id], l = lineById[id];
       for (let i = 1; i < a.length; i++) {
-        const d = km(a[i - 1], a[i]) * TRACK, t = d / l.kmh * 60 + l.dwell;
+        const d = km(a[i - 1], a[i]) * TRACK, t = l.hop && l.hop[i - 1] || d / l.kmh * 60 + l.dwell;
         adj[a[i - 1].i].push({ to: a[i].i, t, km: d, ride: true });
         adj[a[i].i].push({ to: a[i - 1].i, t, km: d, ride: true });
       }
@@ -60,6 +67,8 @@
       const walkKm = same ? 0.1 : d * WALK_DETOUR + 0.05;
       adj[a.i].push({ to: b.i, walk: walkKm / WALK_KMH * 60 + 2, walkKm, wait: b.line.headway / 2, ride: false });
     }
+    const onLine = new Map(); // station + timetable line -> platform
+    if (TT) for (const n of nodes) { n.tt = TT.no(n.key); n.group = TT.groupOf(n.line); if (n.group && n.tt != null) { const k = n.group + n.tt; if (!onLine.has(k)) onLine.set(k, n); } }
     const stationList = [...new Map(nodes.map(n => [n.key, n])).values()].map(n => ({ key: n.key, name: n.name, lat: n.lat, lon: n.lon, mode: n.line.mode, color: n.line.color }));
 
     const isPeak = d => { const day = d.getDay(), h = d.getHours() + d.getMinutes() / 60; return day > 0 && day < 6 && ((h >= 8 && h < 11) || (h >= 17 && h < 21)); };
@@ -168,7 +177,8 @@
         if (l.type === 'ride') {
           l.from = l.stops[0]; l.to = l.stops[l.stops.length - 1];
           if (run && run.op === l.line.operator) { run.km += l.km; l.fare = 0; } else { run = { op: l.line.operator, km: l.km, leg: l }; }
-          run.leg.fare = slab(run.op, run.km);
+          const x = net.SURCHARGE, extra = run.op === x.operator && (x.stops.includes(run.leg.from.key) || x.stops.includes(l.to.key)) ? x.add : 0;
+          run.leg.fare = slab(run.op, run.km) + extra;
         }
       }
       return legs;
@@ -180,15 +190,72 @@
       return { kind, legs, min: Math.round(sum(l => l.min + (l.wait || 0))), fare: Math.round(sum(l => l.fare)), walkKm: sum(l => l.type === 'walk' ? l.km : 0), changes: Math.max(0, rides - 1) };
     }
 
+    const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()), minutes = d => (d - midnight(d)) / 6e4;
+    /* Splits a trip into parts the timetable understands. Rides on the same line with only a change of train between them
+       are joined, because one direct train may cover both. Lines without a timetable count as a fixed typical time. */
+    function partsOf(legs, join) {
+      const parts = [];
+      for (const l of legs) {
+        if (l.type !== 'ride') { parts.push({ min: l.min, legs: [l] }); continue; }
+        const known = l.from.group && l.stops.every(s => s.tt != null) && l.from.group;
+        if (!known) { parts.push({ min: l.min + l.wait, legs: [l] }); continue; }
+        const path = l.stops.map(s => s.tt), a = parts[parts.length - 1], b = parts[parts.length - 2];
+        if (join && a && b && b.g === known && !a.g && a.legs[0].change && b.path[b.path.length - 1] === path[0]) { parts.pop(); b.path = [...b.path, ...path.slice(1)]; b.legs.push(l); }
+        else parts.push({ g: known, path, legs: [l] });
+      }
+      return parts;
+    }
+    // Puts real departures into a train trip: leave as late as possible, arrive in time. Null when no train runs then.
+    function timed(j, day, by) {
+      if (!day || !j.legs.some(l => l.type === 'ride')) return j;
+      let best = null; const tries = [partsOf(j.legs, true)], apart = partsOf(j.legs, false); if (apart.length !== tries[0].length) tries.push(apart);
+      for (const parts of tries) {
+        const back = day.plan(parts, by, true); if (!back) continue;
+        // Same start, but take every connection as early as it goes: less waiting on platforms on the way.
+        const lead = parts.findIndex(p => p.g) >= 0 ? PLATFORM : 0, start = Math.floor(back.end - lead), at = parts.findIndex(p => p.g);
+        const go = at < 0 ? null : day.plan(parts.slice(at), start + lead + parts.slice(0, at).reduce((s, p) => s + p.min, 0), false);
+        const use = go && go.end <= by ? [...parts.slice(0, at), ...go.parts] : back.parts;
+        const t = lay(parts, use, start); if (!best || t.changes * BOARD_PENALTY - t.leave < best.changes * BOARD_PENALTY - best.leave) best = { ...t, early: Math.max(0, by - t.leave - t.min) };
+      }
+      return best && { ...j, ...best };
+    }
+    function lay(parts, use, start) {
+      const legs = []; let t = start;
+      parts.forEach((p, i) => {
+        if (!p.g) { for (const l of p.legs) { legs.push(l); t += l.min + (l.wait || 0); } return; }
+        const kmAll = p.legs.reduce((s, l) => s + l.km, 0), rides = use[i].rides, span = rides.reduce((s, r) => s + r.arr - r.dep, 0) || 1;
+        rides.forEach((r, n) => {
+          const { stops, towards, skips } = TT.calls(r), at = stops.map(k => onLine.get(p.g + TT.no(k))), a = at[0], b = at[at.length - 1];
+          if (n) { legs.push({ type: 'walk', change: true, km: 0, min: 0, fare: 0, from: a, to: a }); }
+          legs.push({ type: 'ride', line: p.legs[0].line, stops: at, from: a, to: b, km: kmAll * (r.arr - r.dep) / span, min: r.arr - r.dep, wait: Math.max(0, r.dep - t), fare: n ? 0 : p.legs[0].fare, dep: r.dep, arr: r.arr, towards: osm.stations[towards][0], skips, ...(r.every ? { every: r.every } : a.line.mode === 'metro' ? { every: a.line.headway } : {}) });
+          t = r.arr;
+        });
+      });
+      return { ...finish(legs, 'transit'), min: Math.round(t - start), leave: start };
+    }
+    /* Going home by the same route. end: when the meetup finishes. Gives the arrival time and the last moment to leave
+       and still get home by train that night. Null when no train is involved or the timetable does not cover it. */
+    function home(j, end) {
+      if (j.leave == null || !TT || !j.legs.some(l => l.type === 'ride')) return null;
+      const night = new Date(end.getTime() - 4 * 36e5), day = TT.day(night); if (!day) return null;
+      const legs = j.legs.slice().reverse().map(l => l.type === 'ride' ? { ...l, from: l.to, to: l.from, stops: l.stops.slice().reverse() } : { ...l, from: l.to, to: l.from }), date = m => new Date(midnight(night).getTime() + m * 6e4);
+      const parts = partsOf(legs, true), at = parts.findIndex(p => p.g); if (at < 0) return null;
+      const last = day.plan(parts, 1440 + 180, true, true), t = (end - midnight(night)) / 6e4, go = day.plan(parts, t, false);
+      const train = last && last.parts[at].rides[0];
+      return { by: go && go.end <= 1440 + 180 ? date(go.end) : null, last: last && last.end > 720 ? { leave: date(Math.floor(last.end)), dep: date(train.dep), from: parts[at].legs[0].from.name, metro: parts[at].legs[0].line.mode === 'metro', about: !!train.every } : null };
+    }
+
+    let lastDay = {}; const dayOf = d => { const k = d.toDateString(); if (lastDay.k !== k) lastDay = { k, day: TT.day(d) }; return lastDay.day; };
     // Everything reusable for one person; journeys to each area are then cheap.
-    function prepare(person, peak) {
+    function prepare(person, peak, when) {
       const p = { ...DEFAULTS, ...person, modes: { ...DEFAULTS.modes, ...person.modes } }, searches = [];
       const sets = [];
       if (p.modes.rail && p.modes.metro) sets.push({ rail: true, metro: true });
       if (p.modes.rail) sets.push({ rail: true });
       if (p.modes.metro) sets.push({ metro: true });
       for (const use of sets) for (const feeder of p.modes.hire ? [false, true] : [false]) searches.push({ use, feeder, ...search(p, use, feeder, p.maxWalk, peak) });
-      return { p, searches, peak };
+      const by = when && new Date(when.getTime() - ARRIVE_EARLY * 6e4);
+      return { p, searches, peak, day: by && TT && dayOf(by), by: by && minutes(by) };
     }
 
     function options(prep, dest) {
@@ -204,12 +271,12 @@
         for (const n of nodes) {
           if (s.dist[n.i] === Infinity) continue;
           const d = km(n, dest); let leg = null;
-          if (d * WALK_DETOUR <= p.maxWalk) leg = walkLeg(n, dest); else if (s.feeder && d <= 5) leg = hireLeg(n, dest, peak);
+          if (d * WALK_DETOUR <= p.maxWalk) leg = walkLeg(n, dest); else if (s.feeder && d <= (dest.only ? 7 : 5)) leg = hireLeg(n, dest, peak);
           if (!leg) continue;
           const c = s.dist[n.i] + leg.min + leg.fare / RUPEES_PER_MIN + (leg.type === 'hire' ? BOARD_PENALTY : 0);
           if (c < best) { best = c; end = n.i; eg = leg; }
         }
-        if (end >= 0) { const legs = unwind(s, end, eg); if (legs.some(l => l.type === 'ride')) out.push(finish(legs, 'transit')); }
+        if (end >= 0) { const legs = unwind(s, end, eg); if (legs.some(l => l.type === 'ride')) { const j = timed(finish(legs, 'transit'), prep.day, prep.by); if (j) out.push(j); } }
       }
       return out;
     }
@@ -222,7 +289,7 @@
       if (j.changes > p.maxChanges) v.push({ type: 'changes', over: (j.changes - p.maxChanges) / (p.maxChanges + 1), text: `${j.changes} changes, limit ${p.maxChanges}` });
       return v;
     }
-    const effort = j => j.min + j.fare / RUPEES_PER_MIN + j.changes * BOARD_PENALTY;
+    const effort = j => j.min + j.fare / RUPEES_PER_MIN + j.changes * BOARD_PENALTY + (j.early || 0);
 
     function journey(prep, dest, spend = 0) {
       const all = options(prep, dest).map(j => ({ ...j, issues: check(prep.p, j, spend) }));
@@ -235,8 +302,8 @@
     }
 
     function measure(js) {
-      const t = js.map(j => j.min), f = js.map(j => j.fare), s = a => a.reduce((x, y) => x + y, 0);
-      return { longest: Math.max(...t), shortest: Math.min(...t), total: s(t), average: s(t) / t.length, gap: Math.max(...t) - Math.min(...t), maxFare: Math.max(...f), totalFare: s(f),
+      const t = js.map(j => j.min), felt = js.map(j => j.min + (j.early || 0)), f = js.map(j => j.fare), s = a => a.reduce((x, y) => x + y, 0);
+      return { longest: Math.max(...t), shortest: Math.min(...t), total: s(t), average: s(t) / t.length, feltLongest: Math.max(...felt), feltAverage: s(felt) / felt.length, gap: Math.max(...t) - Math.min(...t), maxFare: Math.max(...f), totalFare: s(f),
         changes: s(js.map(j => j.changes)), walkKm: s(js.map(j => j.walkKm)), comfort: s(js.map(j => j.walkKm * 13 + j.changes * 10)) / js.length };
     }
 
@@ -246,23 +313,28 @@
       for (const v of venueObjs) { if (!cats.includes(v.cat)) continue; const d = km(area, v); if (d <= 1.5) found.push({ ...v, km: d }); }
       const info = v => (v.hours ? 2 : 0) + (v.addr ? 1 : 0) + (v.site ? 1 : 0) + (v.wheelchair ? .5 : 0);
       found.sort((a, b) => (info(b) - b.km * 1.5) - (info(a) - a.km * 1.5));
+      if (area.only) found.sort((a, b) => a.km - b.km); // the destination itself comes first
       // Mix the categories so a hangout is not six cafés.
       const groups = cats.map(c => found.filter(v => v.cat === c)), out = [];
       for (let i = 0; out.length < limit && groups.some(g => g[i]); i++) for (const g of groups) if (g[i] && out.length < limit) out.push(g[i]);
       return { count: found.length, list: out };
     }
 
-    const SCALE = { longest: r => r.m.longest, average: r => r.m.average, fare: r => r.m.maxFare, comfort: r => r.m.comfort, groupFare: r => r.m.totalFare };
+    // A train that gets you there 20 minutes early still costs you those 20 minutes, so the ranking counts them.
+    /* What counts as equally bad: an extra hour, an extra Rs 150, or 60 points of walking and changes.
+       Fixed amounts, so a far-off area can never change how two nearby areas compare. */
+    const WORTH = { longest: 60, average: 60, fare: 150, comfort: 60, groupFare: 150 }, APART = 2.5, FEW = 4 / 60; // each place short of 'want' costs 4 minutes
+    const SCALE = { longest: r => r.m.feltLongest, average: r => r.m.feltAverage, fare: r => r.m.maxFare, comfort: r => r.m.comfort, groupFare: r => r.m.totalFare };
 
-    // Lower cost is better. Each factor is scaled 0-1 across the areas being compared.
+    // Lower cost is better. Each factor is how much worse an area is than the best one, divided by WORTH.
     function score(rows, weights) {
       const sum = Object.values(weights).reduce((a, b) => a + b, 0) || 1;
       const span = {};
-      for (const k in SCALE) { const v = rows.map(SCALE[k]); span[k] = [Math.min(...v), Math.max(...v)]; }
+      for (const k in SCALE) { const v = rows.map(SCALE[k]); span[k] = Math.min(...v); }
       for (const r of rows) {
-        r.parts = {}; r.cost = 0;
-        for (const k in SCALE) { const [lo, hi] = span[k], x = hi > lo ? (SCALE[k](r) - lo) / (hi - lo) : 0, w = (weights[k] || 0) / sum; r.parts[k] = { scaled: x, weight: w }; r.cost += w * x; }
-        r.score = Math.round(100 * (1 - r.cost));
+        r.parts = {}; r.cost = (r.few || 0) * FEW;
+        for (const k in SCALE) { const x = (SCALE[k](r) - span[k]) / WORTH[k] / (k === 'groupFare' ? r.journeys.length : 1), w = (weights[k] || 0) / sum; r.parts[k] = { scaled: x, weight: w }; r.cost += w * x; }
+        r.score = Math.max(0, Math.round(100 * (1 - r.cost)));
       }
       return rows.sort((a, b) => a.cost - b.cost || a.m.total - b.m.total);
     }
@@ -271,21 +343,25 @@
      * opts:  {when: Date, purpose, spend, weights, keep: [area ids to always include]} */
     function recommend(group, opts) {
       const peak = isPeak(opts.when), spend = opts.spend || 0, weights = opts.weights || MODES.balanced.weights;
-      const preps = group.map(p => prepare(p, peak));
+      const preps = group.map(p => prepare(p, peak, opts.when));
       const rows = [], skipped = { venues: [], unreachable: [] };
-      for (const area of net.AREAS) {
+      // Beaches, parks and sights are compared as named destinations. Other activities compare the areas, plus any malls.
+      const kind = PURPOSES[opts.purpose], areas = net.AREAS.filter(a => a.only ? a.only.includes(opts.purpose) : !kind.spots || kind.spots.includes(a.id));
+      for (const area of areas) {
         const venues = venuesNear(area, opts.purpose);
         if (!venues.count) { skipped.venues.push(area.name); continue; }
         const js = preps.map(p => journey(p, area, spend));
         const stuck = group.filter((_, i) => !js[i]);
         if (stuck.length) { skipped.unreachable.push({ area: area.name, who: stuck.map(p => p.name) }); continue; }
         const issues = js.flatMap((j, i) => j.issues.map(x => ({ ...x, who: group[i].name, person: i })));
-        rows.push({ area, journeys: js, m: measure(js), venues, issues });
+        rows.push({ area, journeys: js, m: measure(js), venues, issues, few: Math.max(0, (kind.want || 0) - venues.count) });
       }
       const ok = score(rows.filter(r => !r.issues.length), weights);
       const near = rows.filter(r => r.issues.length).sort((a, b) => a.issues.reduce((s, i) => s + 1 + i.over, 0) - b.issues.reduce((s, i) => s + 1 + i.over, 0));
       if (near.length) score(near.slice(), weights);
-      const top = ok.slice(0, 3);
+      // Best first, then the next best that is not next door, so the three are real alternatives.
+      const top = []; for (const r of ok) if (top.length < 3 && top.every(t => km(t.area, r.area) >= APART)) top.push(r);
+      for (const r of ok) if (top.length < 3 && !top.includes(r)) top.push(r);
       while (top.length < 3 && near.length) top.push({ ...near.shift(), compromise: true });
 
       // Areas that already have votes stay on the list even if the ranking moves on.
@@ -300,13 +376,13 @@
       // Which limits do most of the blocking, for the "no perfect match" message.
       const tally = {};
       if (!ok.length) for (const r of rows) for (const i of r.issues) { const k = i.who + '|' + i.type; (tally[k] ||= { who: i.who, type: i.type, areas: 0 }).areas++; }
-      return { top, feasible: ok.length, considered: net.AREAS.length, skipped, baselines, peak, preps, conflicts: Object.values(tally).sort((a, b) => b.areas - a.areas), total: rows.length };
+      return { top, feasible: ok.length, considered: areas.length, skipped, baselines, peak, when: opts.when, timetable: !!(preps[0] && preps[0].day), preps, conflicts: Object.values(tally).sort((a, b) => b.areas - a.areas), total: rows.length };
     }
 
     function toVenue(result, venue, spend = 0) { return result.preps.map(p => journey(p, venue, spend)); }
-    function times(j, when) { const arrive = new Date(when.getTime() - ARRIVE_EARLY * 6e4); return { leave: new Date(arrive.getTime() - j.min * 6e4), arrive }; }
+    function times(j, when) { if (j.leave != null) { const m = midnight(new Date(when.getTime() - ARRIVE_EARLY * 6e4)).getTime(); return { leave: new Date(m + j.leave * 6e4), arrive: new Date(m + (j.leave + j.min) * 6e4) }; } const arrive = new Date(when.getTime() - ARRIVE_EARLY * 6e4); return { leave: new Date(arrive.getTime() - j.min * 6e4), arrive }; }
 
-    return { roadKm, recommend, journey, prepare, toVenue, venuesNear, times, measure, isPeak, stations: stationList, nodes, venue: id => venueObjs[id], lineById };
+    return { roadKm, recommend, journey, prepare, toVenue, venuesNear, times, home, measure, isPeak, stations: stationList, nodes, venue: id => venueObjs[id], lineById };
   }
 
   const api = { createEngine, MODES, PURPOSES, DEFAULTS, km, ARRIVE_EARLY };

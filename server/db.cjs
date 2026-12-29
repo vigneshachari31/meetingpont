@@ -1,18 +1,26 @@
-/* Room storage in SQLite, using the driver built into Node. Nothing else touches the database. */
+/* Storage in SQLite, using the driver built into Node. Rooms are saved here; accounts.cjs uses the same connection. */
 const fs = require('fs'), path = require('path'), { DatabaseSync } = require('node:sqlite');
 
 function openDb(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000; PRAGMA secure_delete = ON;');
+  // The first version of the account tables had no passwords and was never used. Replace it, but only while it is empty.
+  const cols = db.prepare("SELECT name FROM pragma_table_info('users')").all().map(c => c.name);
+  if (cols.length && !cols.includes('password') && !db.prepare('SELECT COUNT(*) AS n FROM users').get().n) db.exec('DROP TABLE saved; DROP TABLE history; DROP TABLE links; DROP TABLE sessions; DROP TABLE users;');
   db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+
+  db.exec('UPDATE people SET lat = ROUND(lat, 3), lon = ROUND(lon, 3) WHERE lat <> ROUND(lat, 3) OR lon <> ROUND(lon, 3)');
 
   const upsert = (table, key, cols) => db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(c => ':' + c).join(', ')}) ON CONFLICT(${key}) DO UPDATE SET ${cols.filter(c => c !== key).map(c => `${c} = excluded.${c}`).join(', ')}`);
   const q = {
     room: db.prepare('SELECT * FROM rooms WHERE code = ?'),
     people: db.prepare('SELECT p.*, v.area AS vote_area, v.venue AS vote_venue FROM people p LEFT JOIN votes v ON v.person_id = p.id WHERE p.room_code = ? ORDER BY p.rowid'),
+    // Finished meetups about to be deleted, for the people who have an account.
+    ending: db.prepare('SELECT l.user_id, r.*, p.is_organiser FROM rooms r JOIN links l ON l.room_code = r.code JOIN people p ON p.id = l.person_id WHERE r.meet_date < ? AND (r.updated_at < ? OR (r.meet_date < ? AND r.updated_at < ?))'),
+    remember: db.prepare('INSERT OR REPLACE INTO history (user_id, room_code, title, meet_date, meet_time, place, organiser) VALUES (?, ?, ?, ?, ?, ?, ?)'),
     count: db.prepare('SELECT COUNT(*) AS n FROM rooms'),
-    old: db.prepare('DELETE FROM rooms WHERE updated_at < ?'),
+    old: db.prepare('DELETE FROM rooms WHERE updated_at < ? OR (meet_date < ? AND updated_at < ?)'),
     dropRoom: db.prepare('DELETE FROM rooms WHERE code = ?'),
     dropPerson: db.prepare('DELETE FROM people WHERE id = ?'),
     dropVote: db.prepare('DELETE FROM votes WHERE person_id = ?'),
@@ -50,7 +58,11 @@ function openDb(file) {
       } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
     remove: code => { q.dropRoom.run(code); },
-    removeBefore: time => { q.old.run(time); },
+    removeOld(unchanged, metBefore, recent, today, placeName) {
+      for (const r of q.ending.all(today, unchanged, metBefore, recent)) q.remember.run(r.user_id, r.code, r.title, r.meet_date, r.meet_time, placeName(r.final_area, r.final_venue), r.is_organiser);
+      q.old.run(unchanged, metBefore, recent);
+    },
+    raw: db,
     count: () => q.count.get().n,
     close: () => db.close(),
   };

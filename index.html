@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MeetHalfway Mumbai</title>
+<title>Plan a meetup, MeetHalfway</title>
 <meta name="description" content="Tell us where everyone starts. We find the spot in Mumbai, Thane or Navi Mumbai that's fair on time and money for the whole group.">
 <meta name="theme-color" content="#F7F5F0">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2317181A'/%3E%3Cpath d='M7 24V9l9 8 9-8v15' fill='none' stroke='%23F7F5F0' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='17' r='4.2' fill='%23C8F23C'/%3E%3C/svg%3E">
@@ -15,7 +15,8 @@
 <body data-view="plan">
 <header class="nav">
   <a class="logo" href="/" aria-label="MeetHalfway home"><svg viewBox="0 0 32 26" aria-hidden="true"><path d="M4 23V5l12 10L28 5v18"/><circle cx="16" cy="15" r="4.6"/></svg><span>MeetHalfway</span></a>
-  <button id="invite" class="text" type="button">Invite friends<span> by link</span></button>
+  <button id="invite" class="text" type="button">Invite<b> friends</b><span> by link</span></button>
+  <span id="me"></span>
   <button id="theme" class="icon" type="button"></button>
 </header>
 
@@ -24,12 +25,13 @@
   <section id="roombar" aria-label="Shared room" hidden></section>
 
   <div id="plan-view">
-    <div class="hero"><h1>Different starting points. <span>One perfect plan<i class="dot" aria-hidden="true"></i></span></h1>
-      <p>Tell us where everyone starts. We find the spot in Mumbai, Thane or Navi Mumbai that's fair on time and money for the whole group.</p></div>
+    <div class="hero"><h1>Tell us where everyone starts<i class="dot" aria-hidden="true"></i></h1>
+      <p>Two starting points are enough to find a fair spot.</p></div>
     <form id="planner" novalidate>
       <fieldset class="box"><legend class="sr">Who's coming</legend>
         <ol id="people"></ol>
         <ol id="others" hidden></ol>
+        <div id="regulars" hidden></div>
         <div class="addrow" id="who-actions"><button id="add" type="button"><span class="node"></span>Add someone</button><button id="clear" class="text" type="button" hidden>Start over</button></div>
       </fieldset>
       <fieldset id="purposes" class="purposes"><legend class="sr">What's the plan?</legend></fieldset>
@@ -63,7 +65,7 @@
 </div>
 
 <dialog id="create"><form method="dialog"><h2>Plan it together</h2>
-  <p>You get a link to send. Each friend adds their own start and limits, then everyone votes. Your date, time and activity carry over.</p>
+  <p>You get a link to send. Each friend adds their own start and limits, then everyone votes. Your date, time and activity carry over. Rooms are deleted 2 days after the meetup. <a href="/privacy">Privacy</a></p>
   <label>Your name<input name="who" maxlength="24" required autocomplete="given-name"></label>
   <label>What's the occasion?<input name="title" maxlength="60" placeholder="College reunion"></label>
   <p class="err" role="alert"></p>
@@ -71,6 +73,6 @@
 <dialog id="ask"><h2></h2><p></p><div class="row"><button class="line" type="button" value="no">Cancel</button><button class="solid" type="button" value="yes"></button></div></dialog>
 <div id="toast" role="status"></div>
 <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin=""></script>
-<script src="js/data/osm.js"></script><script src="js/data/network.js"></script><script src="js/data/photos.js"></script><script src="js/data/roads.js"></script><script src="js/engine.js"></script><script src="js/icons.js"></script><script src="js/map.js"></script><script src="js/room.js"></script><script src="js/app.js"></script>
+<script src="js/data/osm.js"></script><script src="js/data/network.js"></script><script src="js/data/photos.js"></script><script src="js/data/roads.js"></script><script src="js/data/timetable.js"></script><script src="js/timetable.js"></script><script src="js/engine.js"></script><script src="js/icons.js"></script><script src="js/map.js"></script><script src="js/places.js"></script><script src="js/me.js"></script><script src="js/room.js"></script><script src="js/app.js"></script>
 </body>
 </html>

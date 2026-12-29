@@ -12,7 +12,7 @@ async function overpass(label, body) {
   }
   throw new Error('Overpass failed for ' + label);
 }
-const S = '(18.70,72.65,20.05,73.60)', R = '(18.88,72.75,19.50,73.20)', BOX = '(18.89,72.77,19.28,72.99)', OUTER = ['(18.96,72.935,19.27,73.15)', '(19.27,72.77,19.49,72.9)', '(19.13,73.05,19.27,73.26)']; // Thane and Navi Mumbai, Mira Road to Virar, Dombivli to Badlapur
+const S = '(18.70,72.65,20.05,73.60)', R = '(18.88,72.75,19.50,73.20)', BOX = '(18.89,72.77,19.28,72.99)', OUTER = ['(18.96,72.935,19.27,73.15)', '(19.27,72.72,19.49,72.9)', '(19.13,73.05,19.27,73.26)']; // Thane and Navi Mumbai, Mira Road to Virar, Dombivli to Badlapur
 // Stations OSM lists under names or types the query misses. Approximate positions.
 const MANUAL = { rail: { 'Wadala Road': [19.0163, 72.8590], 'Kopar Khairane': [19.1030, 73.0115], 'Gavan': [18.9340, 73.0140] }, metro: {} };
 const en = t => (t['name:en'] || t.name || '').trim();

@@ -1,1 +1,2 @@
-{ "version": "0.0.1", "configurations": [ { "name": "meethalfway", "runtimeExecutable": "node", "runtimeArgs": ["serve.cjs"], "port": 5173 } ] }
+{ "version": "0.0.1", "configurations": [ { "name": "meethalfway", "runtimeExecutable": "node", "runtimeArgs": ["serve.cjs"], "port": 5173 },
+  { "name": "meethalfway-phone", "runtimeExecutable": "node", "runtimeArgs": ["serve.cjs", "--lan"], "port": 5173 } ] }

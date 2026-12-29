@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const MH = require('../js/engine.js'), net = require('../js/data/network.js'), osm = require('../js/data/osm.js');
-const E = MH.createEngine(net, osm, require('../js/data/roads.js'));
+const E = MH.createEngine(net, osm, require('../js/data/roads.js'), require('../js/data/timetable.js'));
 const at = (key, extra = {}) => { const s = osm.stations[key]; if (!s) throw new Error(key); return { name: s[0], lat: s[1], lon: s[2], ...extra }; };
 const when = new Date(2027, 0, 3, 15, 0); // Sunday, off-peak
 const demo = ['Borivali', 'Malad', 'Andheri', 'Panvel'].map(s => at('rail:' + s, { maxTime: 120 }));
@@ -11,14 +11,29 @@ test('known trips land in a believable range', () => {
   const cases = [['rail:Borivali', 'rail:Churchgate', 40, 65, 15], ['rail:Thane', 'rail:Mumbai CSMT', 40, 65, 15], ['metro:Versova', 'metro:Ghatkopar L1', 18, 30, 30]];
   for (const [a, b, lo, hi, fare] of cases) { const j = go(a, b); assert.ok(j.min >= lo && j.min <= hi, `${a}>${b} ${j.min}`); assert.equal(j.fare, fare); }
 });
-test('fares match the published examples they were fitted to', () => {
-  for (const [a, b, f] of [['Andheri', 'Churchgate', 10], ['Virar', 'Churchgate', 20], ['Kalyan Junction', 'Mumbai CSMT', 15]])
-    assert.equal(go('rail:' + a, 'rail:' + b, { modes: { hire: false, metro: false } }).fare, f);
+// Published second-class fares: Western Railway's Churchgate chart, and press reports for Navi Mumbai.
+test('train fares match 31 published fares', () => {
+  const chart = { Churchgate: { 5: 'Marine Lines,Charni Road,Grant Road,Mumbai Central,Mahalaxmi,Lower Parel,Prabhadevi', 10: 'Dadar,Matunga Road,Mahim,Bandra,Khar Road,Santacruz,Vile Parle,Andheri,Jogeshwari,Ram Mandir,Goregaon,Malad', 15: 'Kandivali,Borivali,Dahisar,Mira Road,Bhayandar,Naigaon,Vasai Road', 20: 'Nalla Sopara,Virar' }, 'Mumbai CSMT': { 15: 'Vashi', 20: 'Panvel' }, Panvel: { 15: 'Vashi' } };
+  const key = n => Object.keys(osm.stations).find(k => k.startsWith('rail:') && (k === 'rail:' + n || osm.stations[k][0] === n)), only = { modes: { hire: false, metro: false } }; let count = 0;
+  for (const [a, list] of Object.entries(chart)) for (const [fare, names] of Object.entries(list)) for (const b of names.split(',')) { assert.ok(key(a) && key(b), b); assert.equal(go(key(a), key(b), only).fare, +fare, `${a} to ${b}`); assert.equal(go(key(b), key(a), only).fare, +fare, `${b} to ${a}`); count++; }
+  assert.equal(count, 31);
 });
 test('short trips in Thane and Navi Mumbai are close to the real road distance', () => {
   const s = n => { const x = osm.stations['rail:' + n]; return { lat: x[1], lon: x[2] }; }, area = id => net.AREAS.find(a => a.id === id);
   // Driving distances from OSRM, December 2026.
   for (const [n, id, real] of [['Thane','thane',1.58],['Vashi','vashi',3.25],['Seawoods','nerul',4.23],['CBD Belapur','belapur',0],['Kharghar','kharghar',2.53],['Panvel','panvel',1.24]]) assert.ok(Math.abs(E.roadKm(s(n), area(id)) - real) < 0.4, `${n}: ${E.roadKm(s(n), area(id))}`);
+});
+test('friends who live near each other meet near home', () => {
+  for (const [group, max] of [[['Virar', 'Vasai Road'], 25], [['Andheri', 'Vile Parle', 'Santa Cruz'], 25], [['Kalyan Junction', 'Dombivli', 'Thane'], 30], [['Panvel', 'Kharghar', 'Vashi'], 30], [['Malad', 'Malad'], 10], [['Mira Road', 'Dahisar'], 20], [['Kalyan Junction', 'Badlapur'], 45], [['Churchgate', 'Mumbai CSMT'], 25]]) {
+    const r = run(group.map(s => at('rail:' + s, { maxTime: 90 })), { weights: MH.MODES.balanced.weights });
+    assert.ok(r.feasible >= 3 && r.top[0].m.longest <= max, `${group}: ${r.top[0].area.name} ${r.top[0].m.longest}`);
+  }
+});
+test('a far-off area never changes how nearby ones rank, and the three are not next door', () => {
+  const small = MH.createEngine({ ...net, AREAS: net.AREAS.filter(a => !['virar', 'badlapur', 'nallasopara', 'kalyan'].includes(a.id)) }, osm, require('../js/data/roads.js'), require('../js/data/timetable.js'));
+  const g = ['Andheri', 'Sion', 'Ghatkopar'].map(s => at('rail:' + s)), o = { when, purpose: 'hangout', spend: 300 }, a = E.recommend(g, o).top, b = small.recommend(g, o).top;
+  assert.deepEqual(a.map(t => t.area.id), b.map(t => t.area.id));
+  for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) assert.ok(MH.km(a[i].area, a[j].area) >= 2.5);
 });
 test('outer stations can reach the city by train', () => {
   const only = { modes: { rail: true, metro: false, hire: false, car: false, bike: false }, maxTime: 300, maxChanges: 6 };
@@ -57,7 +72,7 @@ test('each mode is best at its own goal among areas that fit', () => {
   assert.ok(all('cheapest').totalFare <= Math.min(all('balanced').totalFare, all('fastest').totalFare, all('comfortable').totalFare));
 });
 test('impossible limits give compromises and name the conflict', () => {
-  const g = demo.map(p => ({ ...p })); g[3].maxTime = 20;
+  const g = demo.map(p => ({ ...p })); g[3].maxTime = 10;
   const r = run(g);
   assert.equal(r.feasible, 0); assert.ok(r.top.length === 3 && r.top.every(t => t.compromise));
   assert.equal(r.conflicts[0].who, 'Panvel'); assert.equal(r.conflicts[0].type, 'time');
@@ -66,9 +81,34 @@ test('budget covers both ways plus spending', () => {
   const r = run(demo.map(p => ({ ...p, budget: 310 })), { spend: 300 });
   for (const t of r.top) t.journeys.forEach((j, i) => assert.equal(j.issues.some(x => x.type === 'budget'), j.fare * 2 + 300 > 310));
 });
+test('trains are real departures, and last trains are known', () => {
+  const only = { modes: { hire: false, metro: false } }, trip = (a, b, d) => E.journey(E.prepare(at(a, only), false, d), at(b));
+  const mon = new Date(2027, 0, 4, 15, 0), j = trip('rail:Andheri', 'rail:Churchgate', mon), ride = j.legs.find(l => l.type === 'ride');
+  assert.ok(ride.dep >= j.leave && ride.arr <= 14 * 60 + 55 && j.leave + j.min <= 14 * 60 + 55, 'arrives in time');
+  assert.equal(E.times(j, mon).leave.getHours(), 14);
+  for (const l of j.legs) assert.ok(l.min >= 0 && !(l.wait < 0));
+  assert.equal(trip('rail:Andheri', 'rail:Churchgate', new Date(2027, 0, 5, 3, 55)) && trip('rail:Andheri', 'rail:Churchgate', new Date(2027, 0, 5, 3, 55)).leave < 60, true); // only the last trains of the night
+  const home = E.home(j, new Date(2027, 0, 4, 18, 0)); assert.ok(home.by.getHours() === 18 && home.last.leave > new Date(2027, 0, 4, 23, 30) && home.last.leave < new Date(2027, 0, 5, 1, 30));
+  assert.equal(E.home(j, new Date(2027, 0, 5, 1, 45)).by, null);
+  assert.ok(trip('rail:Uran City', 'rail:Mumbai CSMT', mon), 'rare trains still give a route');
+  assert.equal(trip('rail:Andheri', 'rail:Churchgate', new Date(2027, 7, 4, 15, 0)).leave, undefined, 'after the timetable ends it goes back to estimates');
+});
+test('Central Railway holidays use the Sunday trains', () => {
+  const day = d => { const j = E.journey(E.prepare(at('rail:Thane', { modes: { hire: false, metro: false } }), false, d), at('rail:Mumbai CSMT')); return j.legs.filter(l => l.dep != null).map(l => l.dep + '-' + l.arr).join(); }, same = (a, b) => { let n = 0; for (let h = 7; h < 22; h++) n += day(new Date(...a, h)) === day(new Date(...b, h)); return n; };
+  assert.equal(same([2027, 0, 26], [2027, 0, 24]), 15); assert.ok(same([2027, 0, 26], [2027, 0, 19]) < 15); // Tuesday 26 January against a Sunday and an ordinary Tuesday
+});
 test('purpose filters areas', () => {
-  const r = run(demo, { purpose: 'beach' });
-  assert.ok(r.top.every(t => t.venues.list.every(v => v.cat === 'beach'))); assert.ok(r.skipped.venues.length > 5);
+  const main = { beach: 'beach', sights: 'sight', outdoors: 'park', movie: 'cinema', shopping: 'mall', cafe: 'cafe' };
+  for (const [purpose, cat] of Object.entries(main)) for (const t of run(demo, { purpose }).top) assert.equal(t.venues.list[0].cat, cat, purpose + ' ' + t.area.name);
+  assert.ok(run(demo).top.every(t => !t.area.only)); assert.ok(run(demo, { purpose: 'movie' }).skipped.venues.length > 5);
+});
+test('each beach, park and sight is a real place in the data', () => {
+  for (const a of net.AREAS.filter(a => a.only)) for (const p of a.only) { const v = E.venuesNear(a, p).list[0]; assert.ok(v && v.cat === MH.PURPOSES[p].cats[0] && v.km < 1, a.name + ' ' + p); }
+});
+test('the beach depends on where the group lives', () => {
+  const first = (...g) => run(g.map(s => at('rail:' + s, { maxTime: 90 })), { purpose: 'beach' }).top[0].area.name;
+  const got = [first('Churchgate', 'Byculla'), first('Andheri', 'Vile Parle'), first('Dadar', 'Kurla'), first('Virar', 'Nalla Sopara')];
+  assert.equal(new Set(got).size, 4, got.join()); assert.equal(got[3], 'Arnala Beach');
 });
 test('person with no transport nearby is reported, not faked', () => {
   const r = run([{ name: 'A', lat: 19.24, lon: 72.80, modes: { hire: false } }, at('rail:Dadar')]);
