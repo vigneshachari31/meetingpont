@@ -6,7 +6,6 @@ COPY frontend frontend
 COPY backend backend
 COPY shared shared
 RUN mkdir /data && chown node:node /data
-VOLUME /data
 USER node
 EXPOSE 8080
 CMD ["node", "backend/server.cjs"]
