@@ -9,6 +9,8 @@ function openDb(file) {
   const cols = db.prepare("SELECT name FROM pragma_table_info('users')").all().map(c => c.name);
   if (cols.length && !cols.includes('password') && !db.prepare('SELECT COUNT(*) AS n FROM users').get().n) db.exec('DROP TABLE saved; DROP TABLE history; DROP TABLE links; DROP TABLE sessions; DROP TABLE users;');
   db.exec(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+  // Rooms made before the ranking counted how even the trips are.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('rooms') WHERE name = 'w_uneven'").get()) db.exec('ALTER TABLE rooms ADD COLUMN w_uneven REAL NOT NULL DEFAULT 0');
 
   db.exec('UPDATE people SET lat = ROUND(lat, 3), lon = ROUND(lon, 3) WHERE lat <> ROUND(lat, 3) OR lon <> ROUND(lon, 3)');
 
@@ -24,7 +26,7 @@ function openDb(file) {
     dropRoom: db.prepare('DELETE FROM rooms WHERE code = ?'),
     dropPerson: db.prepare('DELETE FROM people WHERE id = ?'),
     dropVote: db.prepare('DELETE FROM votes WHERE person_id = ?'),
-    saveRoom: upsert('rooms', 'code', ['code', 'title', 'meet_date', 'meet_time', 'purpose', 'hours', 'spend', 'rank_mode', 'w_longest', 'w_average', 'w_fare', 'w_comfort', 'final_area', 'final_venue', 'version', 'updated_at']),
+    saveRoom: upsert('rooms', 'code', ['code', 'title', 'meet_date', 'meet_time', 'purpose', 'hours', 'spend', 'rank_mode', 'w_longest', 'w_average', 'w_fare', 'w_comfort', 'w_uneven', 'final_area', 'final_venue', 'version', 'updated_at']),
     savePerson: upsert('people', 'id', ['id', 'room_code', 'token_hash', 'is_organiser', 'name', 'color', 'place', 'lat', 'lon', 'hide_start', 'use_rail', 'use_metro', 'use_hire', 'use_car', 'use_bike', 'max_time', 'budget', 'max_walk', 'max_changes']),
     saveVote: upsert('votes', 'person_id', ['person_id', 'area', 'venue']),
   };
@@ -36,7 +38,7 @@ function openDb(file) {
       const rows = q.people.all(code), boss = rows.find(p => p.is_organiser);
       return {
         code: r.code, title: r.title, version: r.version, touched: r.updated_at, organiser: boss ? boss.id : null, final: choice(r.final_area, r.final_venue),
-        plan: { date: r.meet_date, time: r.meet_time, purpose: r.purpose, hours: r.hours, spend: r.spend, mode: r.rank_mode, weights: { longest: r.w_longest, average: r.w_average, fare: r.w_fare, comfort: r.w_comfort } },
+        plan: { date: r.meet_date, time: r.meet_time, purpose: r.purpose, hours: r.hours, spend: r.spend, mode: r.rank_mode, weights: { longest: r.w_longest, average: r.w_average, fare: r.w_fare, comfort: r.w_comfort, uneven: r.w_uneven } },
         people: rows.map(p => ({
           id: p.id, token: p.token_hash, name: p.name, color: p.color, vote: choice(p.vote_area, p.vote_venue), place: p.place, lat: p.lat, lon: p.lon, hidden: !!p.hide_start,
           modes: { rail: !!p.use_rail, metro: !!p.use_metro, hire: !!p.use_hire, car: !!p.use_car, bike: !!p.use_bike }, maxTime: p.max_time, budget: p.budget, maxWalk: p.max_walk, maxChanges: p.max_changes,
@@ -48,7 +50,7 @@ function openDb(file) {
       const w = r.plan.weights;
       db.exec('BEGIN IMMEDIATE');
       try {
-        q.saveRoom.run({ code: r.code, title: r.title, meet_date: r.plan.date, meet_time: r.plan.time, purpose: r.plan.purpose, hours: r.plan.hours, spend: r.plan.spend, rank_mode: r.plan.mode, w_longest: w.longest, w_average: w.average, w_fare: w.fare, w_comfort: w.comfort, final_area: r.final?.area ?? null, final_venue: r.final?.venue ?? null, version: r.version, updated_at: r.touched });
+        q.saveRoom.run({ code: r.code, title: r.title, meet_date: r.plan.date, meet_time: r.plan.time, purpose: r.plan.purpose, hours: r.plan.hours, spend: r.plan.spend, rank_mode: r.plan.mode, w_longest: w.longest, w_average: w.average, w_fare: w.fare, w_comfort: w.comfort, w_uneven: w.uneven, final_area: r.final?.area ?? null, final_venue: r.final?.venue ?? null, version: r.version, updated_at: r.touched });
         for (const old of q.people.all(r.code)) if (!r.people.some(p => p.id === old.id)) q.dropPerson.run(old.id);
         for (const p of r.people) {
           q.savePerson.run({ id: p.id, room_code: r.code, token_hash: p.token, is_organiser: +(p.id === r.organiser), name: p.name, color: p.color, place: p.place, lat: p.lat, lon: p.lon, hide_start: +p.hidden, use_rail: +p.modes.rail, use_metro: +p.modes.metro, use_hire: +p.modes.hire, use_car: +p.modes.car, use_bike: +p.modes.bike, max_time: p.maxTime, budget: p.budget, max_walk: p.maxWalk, max_changes: p.maxChanges });

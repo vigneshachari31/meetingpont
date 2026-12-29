@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   w_average    REAL NOT NULL,
   w_fare       REAL NOT NULL,
   w_comfort    REAL NOT NULL,
+  w_uneven     REAL NOT NULL DEFAULT 0,
   final_area   TEXT,                 -- empty until the organiser decides
   final_venue  INTEGER,
   version      INTEGER NOT NULL,     -- goes up on every change; drives live updates
@@ -90,6 +91,19 @@ CREATE TABLE IF NOT EXISTS history (
   organiser    INTEGER NOT NULL,
   PRIMARY KEY (user_id, room_code)
 ) STRICT;
+
+-- Plans someone made alone and confirmed. people: JSON with each name, leaving time, minutes, fare and directions. Never a start.
+CREATE TABLE IF NOT EXISTS plans (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  meet_date    TEXT NOT NULL,
+  meet_time    TEXT NOT NULL,
+  area         TEXT NOT NULL,
+  venue        INTEGER,
+  people       TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS plan_user ON plans(user_id);
 
 -- Saved places (friend = 0) and the usual group (friend = 1). Starts are rounded to about 100 m.
 CREATE TABLE IF NOT EXISTS saved (

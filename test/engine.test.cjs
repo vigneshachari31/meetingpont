@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
-const MH = require('../js/engine.js'), net = require('../js/data/network.js'), osm = require('../js/data/osm.js');
-const E = MH.createEngine(net, osm, require('../js/data/roads.js'), require('../js/data/timetable.js'));
+const MH = require('../shared/engine.js'), net = require('../shared/data/network.js'), osm = require('../shared/data/osm.js');
+const E = MH.createEngine(net, osm, require('../shared/data/roads.js'), require('../shared/data/timetable.js'));
 const at = (key, extra = {}) => { const s = osm.stations[key]; if (!s) throw new Error(key); return { name: s[0], lat: s[1], lon: s[2], ...extra }; };
 const when = new Date(2027, 0, 3, 15, 0); // Sunday, off-peak
 const demo = ['Borivali', 'Malad', 'Andheri', 'Panvel'].map(s => at('rail:' + s, { maxTime: 120 }));
@@ -29,8 +29,27 @@ test('friends who live near each other meet near home', () => {
     assert.ok(r.feasible >= 3 && r.top[0].m.longest <= max, `${group}: ${r.top[0].area.name} ${r.top[0].m.longest}`);
   }
 });
+test('two people share the travelling instead of meeting on one doorstep', () => {
+  const s = n => at('rail:' + n), area = n => { const a = net.AREAS.find(a => a.name === n); return { lat: a.lat, lon: a.lon }; };
+  for (const pair of [[s('Bandra'), s('Sion')], [area('Bandra West'), area('Sion')]]) for (const t of ['2027-01-02T11:00', '2027-01-03T15:00', '2026-12-29T19:00']) {
+    const m = E.recommend(pair.map((p, i) => ({ name: 'P' + i, modes: { rail: true, metro: true, hire: true }, maxTime: 90, ...p })), { when: new Date(t), purpose: 'hangout', spend: 300 }).top[0].m;
+    assert.ok(m.gap <= 5 && m.longest <= 25, `${t}: ${m.shortest} and ${m.longest}`);
+  }
+});
+test('any two areas: the trip is shared, and nobody is sent further for nothing', () => {
+  const A = net.AREAS.filter(a => !a.only), ids = A.map(a => a.id), pairs = []; for (let i = 0; i < A.length; i++) for (let j = 0; j < i; j++) pairs.push([A[i], A[j]]);
+  const some = pairs.filter((_, i) => i % 24 === 0); let unfair = 0;
+  for (const pair of some) {
+    const r = E.recommend(pair.map(a => ({ name: a.name, lat: a.lat, lon: a.lon, maxTime: 120 })), { when, purpose: 'hangout', spend: 300, keep: ids }).top, best = r[0].m, label = pair.map(a => a.name).join(' + ') + ': ' + r[0].area.name;
+    for (const { m, journeys } of r.slice(1)) {
+      if (m.longest <= best.longest + 3 && m.gap <= best.gap / 2 && m.gap <= best.gap - 10 && m.maxFare <= best.maxFare + 20) { unfair++; break; }
+      assert.ok(!(best.longest > m.longest + 3 && m.maxFare <= best.maxFare + 50 && journeys.every((j, i) => j.min <= r[0].journeys[i].min + 1)), label + ' sends everyone further');
+    }
+  }
+  assert.ok(unfair <= some.length * 0.05, `${unfair} of ${some.length} pairs had a fairer place`);
+});
 test('a far-off area never changes how nearby ones rank, and the three are not next door', () => {
-  const small = MH.createEngine({ ...net, AREAS: net.AREAS.filter(a => !['virar', 'badlapur', 'nallasopara', 'kalyan'].includes(a.id)) }, osm, require('../js/data/roads.js'), require('../js/data/timetable.js'));
+  const small = MH.createEngine({ ...net, AREAS: net.AREAS.filter(a => !['virar', 'badlapur', 'nallasopara', 'kalyan'].includes(a.id)) }, osm, require('../shared/data/roads.js'), require('../shared/data/timetable.js'));
   const g = ['Andheri', 'Sion', 'Ghatkopar'].map(s => at('rail:' + s)), o = { when, purpose: 'hangout', spend: 300 }, a = E.recommend(g, o).top, b = small.recommend(g, o).top;
   assert.deepEqual(a.map(t => t.area.id), b.map(t => t.area.id));
   for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) assert.ok(MH.km(a[i].area, a[j].area) >= 2.5);
@@ -72,7 +91,9 @@ test('each mode is best at its own goal among areas that fit', () => {
   assert.ok(all('cheapest').totalFare <= Math.min(all('balanced').totalFare, all('fastest').totalFare, all('comfortable').totalFare));
 });
 test('impossible limits give compromises and name the conflict', () => {
-  const g = demo.map(p => ({ ...p })); g[3].maxTime = 10;
+  const one = demo.map(p => ({ ...p })); one[3].maxTime = 10; const fits = run(one); // a place in Panvel itself fits everyone, though the middle of Panvel does not
+  assert.equal(fits.feasible, 1); assert.ok(fits.top[0].journeys.every((j, i) => j.min <= one[i].maxTime) && !fits.top[0].compromise);
+  const g = demo.map(p => ({ ...p, maxTime: 90 })); g[3].maxTime = 10;
   const r = run(g);
   assert.equal(r.feasible, 0); assert.ok(r.top.length === 3 && r.top.every(t => t.compromise));
   assert.equal(r.conflicts[0].who, 'Panvel'); assert.equal(r.conflicts[0].type, 'time');
@@ -96,6 +117,21 @@ test('trains are real departures, and last trains are known', () => {
 test('Central Railway holidays use the Sunday trains', () => {
   const day = d => { const j = E.journey(E.prepare(at('rail:Thane', { modes: { hire: false, metro: false } }), false, d), at('rail:Mumbai CSMT')); return j.legs.filter(l => l.dep != null).map(l => l.dep + '-' + l.arr).join(); }, same = (a, b) => { let n = 0; for (let h = 7; h < 22; h++) n += day(new Date(...a, h)) === day(new Date(...b, h)); return n; };
   assert.equal(same([2027, 0, 26], [2027, 0, 24]), 15); assert.ok(same([2027, 0, 26], [2027, 0, 19]) < 15); // Tuesday 26 January against a Sunday and an ordinary Tuesday
+});
+test('places are listed fairest first, with real trips to each one', () => {
+  for (const purpose of ['hangout', 'cafe', 'meal']) for (const t of run(demo, { purpose }).top) {
+    const long = v => Math.max(...v.journeys.map(j => j.min)), list = t.venues.list, over = v => v.journeys.some(j => j.issues.length), ok = list.filter(v => !over(v));
+    assert.ok(list.every(v => v.journeys.length === demo.length && v.m === undefined)); assert.deepEqual(list.slice(0, ok.length), ok, 'places over a limit come last');
+    if (purpose === 'cafe' && ok.length) assert.ok(long(ok[0]) <= Math.min(...ok.map(long)) + 8, t.area.name);
+  }
+});
+test('areas are judged by their fairest place, and a near tie changes nothing', () => {
+  const pick = (...names) => run(names.map(n => { const a = net.AREAS.find(a => a.name === n); return { name: n, lat: a.lat, lon: a.lon, maxTime: 120 }; })), long = js => Math.max(...js.map(j => j.min));
+  assert.equal(pick('Bandra West', 'Sion').top[0].area.name, 'Bandra Kurla Complex'); assert.equal(pick('Nerul', 'Wadala', 'Matunga').top[0].area.name, 'Chembur');
+  for (const g of [['Bandra West', 'Sion'], ['Nerul', 'Wadala', 'Matunga'], ['Kharghar', 'Mahim'], ['Powai', 'Worli'], ['Airoli', 'Mira Road']]) for (const t of pick(...g).top) {
+    const v = t.venues.list.find(v => v.id === t.place); assert.ok(v, t.area.name); assert.deepEqual(t.journeys.map(j => j.min), v.journeys.map(j => j.min)); assert.equal(t.m.longest, long(v.journeys));
+    if (!t.compromise) assert.ok(t.journeys.every(j => !j.issues.length));
+  }
 });
 test('purpose filters areas', () => {
   const main = { beach: 'beach', sights: 'sight', outdoors: 'park', movie: 'cinema', shopping: 'mall', cafe: 'cafe' };

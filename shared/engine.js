@@ -15,7 +15,7 @@
   const DEFAULTS = { modes: { rail: true, metro: true, hire: true, car: false, bike: false }, maxTime: 90, budget: 700, maxWalk: 1.5, maxChanges: 3 };
 
   const MODES = {
-    balanced:    { label: 'Most balanced',    weights: { longest: 0.5, average: 0.3, fare: 0.2, comfort: 0 } },
+    balanced:    { label: 'Most balanced',    weights: { longest: 0.4, average: 0.25, uneven: 0.2, fare: 0.15, comfort: 0 } },
     fastest:     { label: 'Fastest overall',  weights: { longest: 0, average: 1, fare: 0, comfort: 0 } },
     cheapest:    { label: 'Most affordable',  weights: { longest: 0, average: 0, fare: 0, comfort: 0, groupFare: 1 } },
     comfortable: { label: 'Most comfortable', weights: { longest: 0.1, average: 0.2, fare: 0, comfort: 0.7 } },
@@ -258,6 +258,9 @@
       return { p, searches, peak, day: by && TT && dayOf(by), by: by && minutes(by) };
     }
 
+    // Stations close enough to matter for a destination: the furthest anyone walks or rides from one is 7 km.
+    const close = new WeakMap(); function around(dest) { let l = close.get(dest); if (!l) close.set(dest, l = nodes.map(n => [n, km(n, dest)]).filter(x => x[1] <= 7)); return l; }
+
     function options(prep, dest) {
       const { p, searches, peak } = prep, out = [], direct = walkLeg(p, dest);
       if (direct.km <= p.maxWalk) out.push(finish([direct], 'walk'));
@@ -268,9 +271,9 @@
       }
       for (const s of searches) {
         let best = Infinity, end = -1, eg = null;
-        for (const n of nodes) {
+        for (const [n, d] of around(dest)) {
           if (s.dist[n.i] === Infinity) continue;
-          const d = km(n, dest); let leg = null;
+          let leg = null;
           if (d * WALK_DETOUR <= p.maxWalk) leg = walkLeg(n, dest); else if (s.feeder && d <= (dest.only ? 7 : 5)) leg = hireLeg(n, dest, peak);
           if (!leg) continue;
           const c = s.dist[n.i] + leg.min + leg.fare / RUPEES_PER_MIN + (leg.type === 'hire' ? BOARD_PENALTY : 0);
@@ -308,23 +311,51 @@
     }
 
     const venueObjs = osm.venues.map((v, i) => ({ id: i, name: v[0], cat: v[1], lat: v[2], lon: v[3], hours: v[4], addr: v[5], cuisine: v[6], wheelchair: v[7], site: v[8] }));
+    const info = v => (v.hours ? 2 : 0) + (v.addr ? 1 : 0) + (v.site ? 1 : 0) + (v.wheelchair ? .5 : 0); // how much we know about a place
     function venuesNear(area, purpose, limit = 6) {
       const cats = PURPOSES[purpose].cats, found = [];
       for (const v of venueObjs) { if (!cats.includes(v.cat)) continue; const d = km(area, v); if (d <= 1.5) found.push({ ...v, km: d }); }
-      const info = v => (v.hours ? 2 : 0) + (v.addr ? 1 : 0) + (v.site ? 1 : 0) + (v.wheelchair ? .5 : 0);
       found.sort((a, b) => (info(b) - b.km * 1.5) - (info(a) - a.km * 1.5));
       if (area.only) found.sort((a, b) => a.km - b.km); // the destination itself comes first
-      // Mix the categories so a hangout is not six cafés.
+      return { count: found.length, list: mix(cats, found, limit) };
+    }
+    // Mix the categories so a hangout is not six cafés.
+    function mix(cats, found, limit) {
       const groups = cats.map(c => found.filter(v => v.cat === c)), out = [];
       for (let i = 0; out.length < limit && groups.some(g => g[i]); i++) for (const g of groups) if (g[i] && out.length < limit) out.push(g[i]);
-      return { count: found.length, list: out };
+      return out;
+    }
+    /* An area can be fair while a café a kilometre away from its station is not. So for the areas we suggest, work out everyone's
+       trip to each place too, and rank the places with the same rules as the areas. Places over someone's limit go last. */
+    const LOOK = 24;
+    function fairVenues(area, purpose, preps, spend, weights) {
+      const { count, list } = venuesNear(area, purpose, area.only ? 6 : LOOK), cats = PURPOSES[purpose].cats;
+      const rows = list.map(v => ({ area: v, journeys: preps.map(p => journey(p, venueObjs[v.id], spend)) })).filter(r => r.journeys.every(Boolean));
+      if (!rows.length) return { count, list: list.slice(0, 6) };
+      for (const r of rows) { r.m = measure(r.journeys); r.over = r.journeys.some(j => j.issues.length); }
+      score(rows, weights); const worth = r => r.cost - info(r.area) / 120; // known opening hours are worth about a minute
+      const ranked = rows.sort((a, b) => a.over - b.over || worth(a) - worth(b)).map(r => ({ ...r.area, journeys: r.journeys })), over = v => v.journeys.some(j => j.issues.length);
+      if (area.only) return { count, list: list.map(v => ranked.find(r => r.id === v.id) || v) }; // you came for this beach or park: it stays first
+      const chosen = mix(cats, ranked, 6), place = v => ranked.indexOf(v), lead = purpose === 'hangout' ? null : cats[0];
+      return { count, list: chosen.sort((a, b) => over(a) - over(b) || (b.cat === lead) - (a.cat === lead) || place(a) - place(b)) };
     }
 
     // A train that gets you there 20 minutes early still costs you those 20 minutes, so the ranking counts them.
     /* What counts as equally bad: an extra hour, an extra Rs 150, or 60 points of walking and changes.
        Fixed amounts, so a far-off area can never change how two nearby areas compare. */
-    const WORTH = { longest: 60, average: 60, fare: 150, comfort: 60, groupFare: 150 }, APART = 2.5, FEW = 4 / 60; // each place short of 'want' costs 4 minutes
-    const SCALE = { longest: r => r.m.feltLongest, average: r => r.m.feltAverage, fare: r => r.m.maxFare, comfort: r => r.m.comfort, groupFare: r => r.m.totalFare };
+    // 'uneven' is the longest trip minus the shortest, so 16 and 17 minutes beats 18 and 0.
+    // It counts most for two people (a gap of 20 minutes is as bad as an extra hour) and less in big groups, where someone always lives close.
+    const WORTH = { longest: 60, average: 60, uneven: 60, fare: 150, comfort: 60, groupFare: 150 }, APART = 2.5, FEW = 4 / 60; // each place short of 'want' costs 4 minutes
+    const SCALE = { longest: r => r.m.feltLongest, average: r => r.m.feltAverage, uneven: r => r.m.gap, fare: r => r.m.maxFare, comfort: r => r.m.comfort, groupFare: r => r.m.totalFare };
+
+    /* Even trips are good, but not by sending everyone further. If another area is no slower for anybody, this one ranks behind it
+       when it makes the longest trip over 3 minutes longer, or adds over 10 minutes a person.
+       The second limit is dropped when two people would otherwise meet on one's doorstep: they share the trip instead. */
+    const doorstep = r => r.journeys.length === 2 && r.m.shortest <= 5 && r.m.longest >= 15;
+    function sensible(rows) {
+      const byTotal = [...rows].sort((a, b) => a.m.total - b.m.total);
+      byTotal.forEach((r, i) => { for (const b of byTotal.slice(0, i)) if (b.cost >= r.cost && (r.m.longest > b.m.longest + 3 || (!doorstep(b) && r.m.total > b.m.total + 10 * r.journeys.length)) && b.m.maxFare <= r.m.maxFare + 50 && (b.few || 0) <= (r.few || 0) && b.journeys.every((j, p) => j.min <= r.journeys[p].min + 1)) r.cost = b.cost + 1e-6; });
+    }
 
     // Lower cost is better. Each factor is how much worse an area is than the best one, divided by WORTH.
     function score(rows, weights) {
@@ -333,10 +364,19 @@
       for (const k in SCALE) { const v = rows.map(SCALE[k]); span[k] = Math.min(...v); }
       for (const r of rows) {
         r.parts = {}; r.cost = (r.few || 0) * FEW;
-        for (const k in SCALE) { const x = (SCALE[k](r) - span[k]) / WORTH[k] / (k === 'groupFare' ? r.journeys.length : 1), w = (weights[k] || 0) / sum; r.parts[k] = { scaled: x, weight: w }; r.cost += w * x; }
-        r.score = Math.max(0, Math.round(100 * (1 - r.cost)));
+        for (const k in SCALE) { const x = (SCALE[k](r) - span[k]) / WORTH[k] / (k === 'groupFare' ? r.journeys.length : k === 'uneven' ? r.journeys.length / 6 : 1), w = (weights[k] || 0) / sum; r.parts[k] = { scaled: x, weight: w }; r.cost += w * x; }
       }
+      if (weights.uneven) sensible(rows);
+      for (const r of rows) r.score = Math.max(0, Math.round(100 * (1 - r.cost)));
       return rows.sort((a, b) => a.cost - b.cost || a.m.total - b.m.total);
+    }
+
+    const SHORT = 10; // how many areas are worked out in full
+    /* Is area a clearly better than area b? Its longest trip is at least 3 minutes shorter, or its highest fare is at least Rs 30 lower
+       and nobody travels over 3 minutes more. Rankings that ignore the longest trip need a gain worth 3 minutes in what they do count. */
+    function clearly(a, b, weights) {
+      if (!weights.uneven) return a.cost <= b.cost - 3 / 60;
+      return a.m.longest <= b.m.longest - 3 || (a.m.maxFare <= b.m.maxFare - 30 && a.journeys.every((j, i) => j.min <= b.journeys[i].min + 3));
     }
 
     /* group: [{name, lat, lon, modes, maxTime, budget, maxWalk, maxChanges}]
@@ -356,22 +396,38 @@
         const issues = js.flatMap((j, i) => j.issues.map(x => ({ ...x, who: group[i].name, person: i })));
         rows.push({ area, journeys: js, m: measure(js), venues, issues, few: Math.max(0, (kind.want || 0) - venues.count) });
       }
-      const ok = score(rows.filter(r => !r.issues.length), weights);
+      let ok = score(rows.filter(r => !r.issues.length), weights);
       const near = rows.filter(r => r.issues.length).sort((a, b) => a.issues.reduce((s, i) => s + 1 + i.over, 0) - b.issues.reduce((s, i) => s + 1 + i.over, 0));
       if (near.length) score(near.slice(), weights);
+
+      /* So far each area is judged by its centre. People go to a place, so judge the most promising areas again by the trip to their
+         fairest place. From here on r.journeys and r.m are for that place, and r.centre is the trip to the middle of the area. */
+      const settle = r => {
+        if (r.centre) return r;
+        r.centre = r.journeys; r.venues = fairVenues(r.area, opts.purpose, preps, spend, weights); r.over = r.issues.length > 0;
+        const v = r.venues.list[0]; if (!r.area.only && v.journeys) { r.place = v.id; r.journeys = v.journeys; r.m = measure(v.journeys); r.over = v.journeys.some(j => j.issues.length); }
+        return r;
+      };
+      const today = ok[0], short = [...ok, ...near].slice(0, SHORT).map(settle), good = score(short.filter(r => !r.over), weights);
+      // A near tie is no reason to change: the area whose centre is fairest stays first unless another is clearly better.
+      if (today && !today.over && good[0] !== today && !clearly(good[0], today, weights)) good.splice(0, 0, ...good.splice(good.indexOf(today), 1));
+      const rest = r => !short.includes(r), late = [...near.filter(r => !short.includes(r) || r.over), ...ok.filter(r => r.over)];
+      ok = [...good, ...ok.filter(rest)]; near.length = 0; near.push(...late);
       // Best first, then the next best that is not next door, so the three are real alternatives.
       const top = []; for (const r of ok) if (top.length < 3 && top.every(t => km(t.area, r.area) >= APART)) top.push(r);
       for (const r of ok) if (top.length < 3 && !top.includes(r)) top.push(r);
-      while (top.length < 3 && near.length) top.push({ ...near.shift(), compromise: true });
+      while (top.length < 3 && near.length) { const r = settle(near.shift()); top.push({ ...r, compromise: r.over }); }
 
       // Areas that already have votes stay on the list even if the ranking moves on.
-      for (const id of opts.keep || []) if (!top.some(t => t.area.id === id)) { const r = rows.find(r => r.area.id === id); if (r) top.push({ ...r, kept: true, compromise: r.issues.length > 0 }); }
+      for (const id of opts.keep || []) if (!top.some(t => t.area.id === id)) { const r = rows.find(r => r.area.id === id); if (r) top.push({ ...settle(r), kept: true, compromise: r.over }); }
+
+      for (const t of top) { settle(t); if (t.over) t.compromise = true; }
 
       let baselines = null;
-      const pool = ok.length ? ok : rows;
+      const pool = good.length ? good : short.length ? short : rows;
       if (pool.length) {
         const mid = { lat: group.reduce((a, p) => a + p.lat, 0) / group.length, lon: group.reduce((a, p) => a + p.lon, 0) / group.length };
-        baselines = { midpoint: rows.reduce((a, b) => km(mid, b.area) < km(mid, a.area) ? b : a), fastest: pool.reduce((a, b) => b.m.total < a.m.total ? b : a), mid };
+        baselines = { midpoint: settle(rows.reduce((a, b) => km(mid, b.area) < km(mid, a.area) ? b : a)), fastest: pool.reduce((a, b) => b.m.total < a.m.total ? b : a), mid };
       }
       // Which limits do most of the blocking, for the "no perfect match" message.
       const tally = {};

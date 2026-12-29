@@ -3,8 +3,8 @@ window.MH_MAP = function (id, stations) {
   if (!window.maplibregl) return null;
   const gl = window.maplibregl, still = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const PAL = {
-    light: { sea: '#F7F5F0', land: '#EAE7DE', green: '#D9E0CB', road: '#FFFFFF', main: '#FFFFFF', edge: '#DAD6CA', rail: '#BDB8AB', text: '#55534C', soft: '#8A877D', halo: '#F2EFE7', case: '#FFFFFF' },
-    dark: { sea: '#131411', land: '#1E201C', green: '#232B20', road: '#2A2D28', main: '#343831', edge: '#1E201C', rail: '#4A4E46', text: '#BDBBB1', soft: '#7F7E76', halo: '#1A1C18', case: '#131411' },
+    light: { sea: '#F7F5F0', land: '#EAE7DE', green: '#D9E0CB', road: '#FFFFFF', main: '#FFFFFF', edge: '#DAD6CA', rail: '#BDB8AB', text: '#3F3D37', soft: '#625F56', halo: '#F2EFE7', case: '#FFFFFF' },
+    dark: { sea: '#131411', land: '#1E201C', green: '#232B20', road: '#30342D', main: '#40453C', edge: '#1E201C', rail: '#6A6F64', text: '#E3E1D8', soft: '#AFAEA4', halo: '#1A1C18', case: '#131411' },
   };
   const FC = f => ({ type: 'FeatureCollection', features: f });
   const stops = FC(stations.map(s => ({ type: 'Feature', properties: { n: s.name, c: s.color }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })));
@@ -67,7 +67,7 @@ window.MH_MAP = function (id, stations) {
   const live = new Map();
   /* items: [{ key, lat, lon, html, cls, z, title, click, hover }]. Keeps unchanged markers so they do not re-animate. */
   function setMarkers(items) {
-    const want = new Set(items.map(i => i.key));
+    const want = new Set(items.map(i => i.key)), had = document.activeElement, focused = [...live.values()].some(m => m.getElement() === had) && had.getAttribute('aria-label');
     for (const [k, m] of live) if (!want.has(k)) { m.remove(); live.delete(k); }
     for (const it of items) {
       let m = live.get(it.key);
@@ -75,7 +75,8 @@ window.MH_MAP = function (id, stations) {
       const el = m.getElement(); m.it = it; m.setLngLat([it.lon, it.lat]);
       if (el.dataset.html !== it.html) { el.dataset.html = it.html; el.innerHTML = it.html; }
       for (const c of [...el.classList]) if (!c.startsWith('maplibregl')) el.classList.remove(c);
-      el.classList.add('mk', ...it.cls.split(' ').filter(Boolean)); el.style.zIndex = it.z || 1; el.setAttribute('aria-label', it.title);
+      el.classList.add('mk', ...it.cls.split(' ').filter(Boolean)); el.style.zIndex = it.z || 1; el.setAttribute('aria-label', it.title); if (it.click && it.on != null) el.setAttribute('aria-pressed', it.on);
+      if (focused && it.title === focused && !document.contains(had)) el.focus({ preventScroll: true }); // the chosen marker is redrawn: keep a keyboard user on it
     }
   }
   const pop = new gl.Popup({ closeButton: false, closeOnClick: false, offset: 20, maxWidth: '260px', className: 'peek' });

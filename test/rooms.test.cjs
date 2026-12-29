@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
-const { DatabaseSync } = require('node:sqlite'), { createServer } = require('../serve.cjs'), { createRooms } = require('../server/rooms.cjs'), osm = require('../js/data/osm.js');
+const { DatabaseSync } = require('node:sqlite'), { createServer } = require('../backend/server.cjs'), { createRooms } = require('../backend/rooms.cjs'), osm = require('../shared/data/osm.js');
 const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mh-')), 'rooms.db');
 let server, base;
 test.before(async () => { server = createServer({ file }); await new Promise(r => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`; });
@@ -74,10 +74,11 @@ test('others are told when something changes', async () => {
 });
 test('rooms survive a restart with every detail intact', async () => {
   const { c, a, b, see } = await room();
-  await call('PUT', `rooms/${c}/plan`, a.token, { purpose: 'movie', mode: 'custom', weights: { longest: 0.2, average: 0.1, fare: 0.7, comfort: 0 } });
+  await call('PUT', `rooms/${c}/plan`, a.token, { purpose: 'movie', mode: 'custom', weights: { longest: 0.2, average: 0.1, uneven: 0.35, fare: 0.35, comfort: 0 } });
   await call('PUT', `rooms/${c}/me`, b.token, { modes: { metro: false, bike: true }, maxWalk: 0.8, hidden: false });
   await call('PUT', `rooms/${c}/vote`, b.token, { choice: { area: 'dadar' } });
   await call('PUT', `rooms/${c}/final`, a.token, { choice: { area: 'dadar' } });
+  assert.equal((await see(b.token)).plan.weights.uneven, 0.35);
   const before = await see(b.token), again = createRooms(file), after = JSON.parse(JSON.stringify(again.view(c, b.token)));
   again.close(); assert.deepEqual(after, before);
 });
@@ -101,8 +102,8 @@ test('odd names are stored as plain text, not run as SQL', async () => {
 test('pages carry the browser safety headers and private files stay private', async () => {
   const h = (await fetch(base + '/')).headers, csp = h.get('content-security-policy');
   assert.ok(csp.includes("default-src 'none'") && csp.includes("frame-ancestors 'none'") && !/script-src[^;]*unsafe/.test(csp)); assert.equal(h.get('x-content-type-options'), 'nosniff');
-  for (const f of ['/', '/plan', '/about', '/contact', '/privacy', '/terms', '/login', '/account', '/js/app.js', '/js/map.js', '/js/account.js', '/js/me.js', '/js/site.js', '/js/places.js']) assert.ok(!/<[a-z][^<>]*\son[a-z]+="/.test(await (await fetch(base + f)).text()), 'inline handlers would be blocked: ' + f);
-  for (const f of ['/data/meethalfway.db', '/serve.cjs', '/.env', '/.env.example', '/pages/_frame.html', '/pages/home.html', '/server/accounts.cjs', '/server/db.cjs', '/.git/config', '/js/%2e%2e/serve.cjs']) assert.equal((await fetch(base + f)).status, 404, f);
+  for (const f of ['/', '/plan', '/about', '/contact', '/privacy', '/terms', '/login', '/account', '/js/app.js', '/js/map.js', '/js/account.js', '/js/me.js', '/js/site.js', '/js/places.js', '/js/card.js']) assert.ok(!/<[a-z][^<>]*\son[a-z]+="/.test(await (await fetch(base + f)).text()), 'inline handlers would be blocked: ' + f);
+  for (const f of ['/data/meethalfway.db', '/serve.cjs', '/.env', '/.env.example', '/pages/_frame.html', '/pages/home.html', '/server/accounts.cjs', '/server/db.cjs', '/.git/config', '/js/%2e%2e/serve.cjs', '/backend/server.cjs', '/backend/rooms.cjs', '/frontend/pages/home.html', '/frontend/index.html', '/docs/HOSTING.md', '/shared/%2e%2e/backend/server.cjs', '/shared/../.env', '/shared/%2e%2e/data/meethalfway.db', '/package.json']) assert.equal((await fetch(base + f)).status, 404, f);
 });
 test('bad input gets a clear answer, and flooding is stopped', async () => {
   assert.equal((await call('POST', 'rooms', null, { name: 'A', plan: null, details: null })).status, 201);
@@ -144,7 +145,7 @@ test('rooms go 2 days after the meetup, but not while in use or before it', asyn
   assert.deepEqual([await left(over), await left(busy), await left(soon), await left(yesterday)], [404, 200, 200, 200]);
 });
 test('behind a proxy: visitors are told apart, faked addresses are ignored, and http moves to https', async () => {
-  const { clientIp } = require('../serve.cjs'), ip = (xff, n, sock = '10.0.0.1') => clientIp({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress: sock } }, n);
+  const { clientIp } = require('../backend/server.cjs'), ip = (xff, n, sock = '10.0.0.1') => clientIp({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress: sock } }, n);
   assert.equal(ip('1.1.1.1', 0), '10.0.0.1'); assert.equal(ip('6.6.6.6, 1.1.1.1', 1), '1.1.1.1'); assert.equal(ip('6.6.6.6, 1.1.1.1, 9.9.9.9', 2), '1.1.1.1'); assert.equal(ip('', 1), '10.0.0.1');
   assert.equal(ip('2401:4900:1:2:aaaa::1', 1), ip('2401:4900:1:2:bbbb::2', 1)); assert.notEqual(ip('2401:4900:1:2::1', 1), ip('2401:4900:1:3::1', 1)); assert.equal(ip('', 0, '::ffff:5.6.7.8'), '5.6.7.8');
   const s = createServer({ file: path.join(path.dirname(file), 'proxy.db'), limits: { create: [1, 6e4] }, proxies: 1, contact: 'hello@example.com' }); await new Promise(r => s.listen(0, '127.0.0.1', r));
@@ -156,8 +157,8 @@ test('behind a proxy: visitors are told apart, faked addresses are ignored, and 
   s.closeAllConnections(); s.close(); s.rooms.close();
 });
 test('files are sent compressed, and not again when unchanged', async () => {
-  const raw = require('fs').readFileSync(path.join(__dirname, '../js/data/roads.js'), 'utf8');
-  for (const how of ['br', 'gzip', 'identity']) { const r = await fetch(base + '/js/data/roads.js', { headers: { 'Accept-Encoding': how } }); assert.equal(r.headers.get('content-encoding'), how === 'identity' ? null : how); assert.equal(await r.text(), raw); if (how === 'br') assert.ok(+r.headers.get('content-length') < raw.length * 0.8); }
+  const raw = require('fs').readFileSync(path.join(__dirname, '../shared/data/roads.js'), 'utf8');
+  for (const how of ['br', 'gzip', 'identity']) { const r = await fetch(base + '/shared/data/roads.js', { headers: { 'Accept-Encoding': how } }); assert.equal(r.headers.get('content-encoding'), how === 'identity' ? null : how); assert.equal(await r.text(), raw); if (how === 'br') assert.ok(+r.headers.get('content-length') < raw.length * 0.8); }
   const tag = (await fetch(base + '/')).headers.get('etag'); assert.equal((await fetch(base + '/', { headers: { 'If-None-Match': tag } })).status, 304);
   assert.equal((await fetch(base + '/privacy')).status, 200); assert.equal((await fetch(base + '/', { method: 'POST' })).status, 405);
 });

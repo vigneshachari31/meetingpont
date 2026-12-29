@@ -1,11 +1,12 @@
 /* MeetHalfway server.
- *   node serve.cjs          this computer only
- *   node serve.cjs --lan    also phones and laptops on the same Wi-Fi
- * On a host it is set up with HOST, PORT, DATA_DIR, TRUST_PROXY, CONTACT, PUBLIC_URL and the two GOOGLE_ values. See HOSTING.md and LOGIN.md. */
+ *   node backend/server.cjs          this computer only
+ *   node backend/server.cjs --lan    also phones and laptops on the same Wi-Fi
+ * On a host it is set up with HOST, PORT, DATA_DIR, TRUST_PROXY, CONTACT, OWNER, HOSTED_IN, PUBLIC_URL and the two GOOGLE_ values. See docs/HOSTING.md and docs/LOGIN.md. */
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib'), crypto = require('crypto'), { promisify } = require('util');
 const gzip = promisify(zlib.gzip), brotli = promisify(zlib.brotliCompress);
-const { createRooms, Oops } = require('./server/rooms.cjs'), { createAccounts } = require('./server/accounts.cjs'), { createGoogle } = require('./server/google.cjs');
-// The planner is its own page. The others are the middle part only and share one frame, pages/_frame.html.
+const { createRooms, Oops } = require('./rooms.cjs'), { createAccounts } = require('./accounts.cjs'), { createGoogle } = require('./google.cjs');
+const ROOT = path.join(__dirname, '..'), PAGE = 'frontend/pages/';
+// The planner is its own page. The others are the middle part only and share one frame, frontend/pages/_frame.html.
 const PAGES = { '/': 'home', '/about': 'about', '/contact': 'contact', '/privacy': 'privacy', '/terms': 'terms', '/login': 'login', '/account': 'account' }, UNLISTED = ['/login', '/account'],  TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 
 /* Browser rules sent with every page: only our own scripts and the pinned map library may run, and no other site may frame this one. */
@@ -27,7 +28,7 @@ function clientIp(req, proxies) {
   return [...l, ...Array(b === undefined ? 0 : Math.max(0, 8 - l.length - r.length)).fill('0'), ...r].slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':');
 }
 
-function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null, base = null, google = null }) {
+function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null, owner = null, hosted = null, base = null, google = null }) {
   limits = { ...LIMITS, ...limits }; const hits = new Map(), open = new Map(), files = new Map();
   const sweep = setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (h.until < now) hits.delete(k); }, 6e4); sweep.unref();
   function limit(req, what) {
@@ -71,6 +72,8 @@ function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null
     else if (is('PUT', 'places')) accounts.save(user, 0, (await read(req)).list);
     else if (is('PUT', 'friends')) accounts.save(user, 1, (await read(req)).list);
     else if (is('POST', 'claim')) return json(res, 200, accounts.claim(user, (await read(req)).rooms));
+    else if (is('POST', 'plans')) return json(res, 200, accounts.keepPlan(user, await read(req)));
+    else if (is('DELETE', 'plans') && id) accounts.dropPlan(user, id);
     else if (is('DELETE', 'history') && id) accounts.forget(user, id);
     else if (is('POST', 'logout')) { accounts.signOut(cookie(req, COOKIE), user, (await read(req)).everywhere === true); res.setHeader('Set-Cookie', setCookie(COOKIE, '', 0)); }
     else if (is('DELETE', undefined)) { accounts.remove(user); res.setHeader('Set-Cookie', setCookie(COOKIE, '', 0)); }
@@ -81,11 +84,11 @@ function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null
   // Files are compressed once and kept, so phones download about half the size, and nothing at all if unchanged.
   // A page in the shared frame starts with a line holding its title and description: <!-- title | description -->
   async function framed(raw) {
-    const frame = await fs.promises.readFile(path.join(__dirname, 'pages/_frame.html'), 'utf8'), body = raw.toString(), [, title, about] = body.match(/^<!-- (.*?) \| (.*?) -->/);
-    return Buffer.from(frame.replace('{{title}}', () => title).replace('{{about}}', () => about).replace('{{body}}', () => body.slice(body.indexOf('-->') + 3).trim()));
+    const frame = await fs.promises.readFile(path.join(ROOT, PAGE + '_frame.html'), 'utf8'), body = raw.toString(), [, title, about] = body.match(/^<!-- (.*?) \| (.*?) -->/);
+    return Buffer.from(frame.replaceAll('{{title}}', () => title).replaceAll('{{about}}', () => about).replace('{{body}}', () => body.slice(body.indexOf('-->') + 3).trim()));
   }
   async function page(req, res, rel, type, extra, status = 200) {
-    const at = path.join(__dirname, rel), st = await fs.promises.stat(at), inFrame = rel.startsWith('pages/'), key = st.mtimeMs + ':' + st.size + (inFrame ? ':' + (await fs.promises.stat(path.join(__dirname, 'pages/_frame.html'))).mtimeMs : ''); let f = files.get(rel);
+    const at = path.join(ROOT, rel), st = await fs.promises.stat(at), inFrame = rel.startsWith(PAGE), key = st.mtimeMs + ':' + st.size + (inFrame ? ':' + (await fs.promises.stat(path.join(ROOT, PAGE + '_frame.html'))).mtimeMs : ''); let f = files.get(rel);
     if (!f || f.key !== key) {
       const raw = inFrame ? await framed(await fs.promises.readFile(at)) : await fs.promises.readFile(at);
       files.set(rel, f = { key, raw, tag: crypto.createHash('sha256').update(raw).digest('base64url').slice(0, 20), br: brotli(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }), gzip: gzip(raw, { level: 9 }) });
@@ -111,7 +114,7 @@ function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null
     // Another website must not be able to act for someone who is signed in here.
     if (req.method !== 'GET' && req.headers.origin) { let from; try { from = new URL(req.headers.origin).host; } catch {} if (from !== req.headers.host) throw new Oops(403, 'Not allowed'); }
     if (head === 'account') return account(req, res, c, what);
-    if (head === 'info' && req.method === 'GET') return json(res, 200, { lanUrl, contact });
+    if (head === 'info' && req.method === 'GET') return json(res, 200, { lanUrl, contact, owner, hosted });
     if (head !== 'rooms') throw new Oops(404, 'Not found');
     if (!c) { if (req.method !== 'POST') throw new Oops(405, 'Not allowed'); limit(req, 'create'); const user = signedIn(req, res), made = rooms.create(await read(req)); if (user) accounts.link(user, made.code, made.id); return json(res, 201, { ...made, saved: !!user }); }
     // The account comes first, then the browser's own key for the room.
@@ -147,9 +150,9 @@ function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
     // Room links used to open the front page, and still work.
     if (url === '/index.html' || (url === '/' && /[?&]room=/.test(req.url))) return res.writeHead(302, { Location: '/plan' + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''), 'X-Robots-Tag': 'noindex' }).end();
-    // Only the pages themselves are public: index.html, pages/ by name, js/ and css/.
-    const rel = url === '/plan' ? 'index.html' : Object.hasOwn(PAGES, url) ? `pages/${PAGES[url]}.html` : (/^\/(js|css)\/[\w/.-]+$/.test(url) && !url.includes('..') ? url.slice(1) : null), type = rel && TYPES[path.extname(rel)];
-    if (!type) return page(req, res, 'pages/missing.html', 'text/html', { 'X-Robots-Tag': 'noindex' }, 404).catch(() => res.writeHead(404).end('Not found'));
+    // Only these are public: the planner, the pages by name, and what is in frontend/js, frontend/css and shared (the planner's own code and data).
+    const rel = url === '/plan' ? 'frontend/index.html' : Object.hasOwn(PAGES, url) ? `${PAGE}${PAGES[url]}.html` : /^\/(js|css|shared)\/[\w/.-]+$/.test(url) && !url.includes('..') ? (url.startsWith('/shared/') ? '' : 'frontend/') + url.slice(1) : null, type = rel && TYPES[path.extname(rel)];
+    if (!type) return page(req, res, PAGE + 'missing.html', 'text/html', { 'X-Robots-Tag': 'noindex' }, 404).catch(() => res.writeHead(404).end('Not found'));
     page(req, res, rel, type, /[?&]room=/.test(req.url) || UNLISTED.includes(url) ? { 'X-Robots-Tag': 'noindex' } : {}).catch(e => { if (e.code !== 'ENOENT') console.error(e); if (!res.headersSent) res.writeHead(e.code === 'ENOENT' ? 404 : 500).end('Not found'); });
   });
   server.requestTimeout = 15000; server.headersTimeout = 10000; server.keepAliveTimeout = 65000;
@@ -158,14 +161,14 @@ function createServer({ file, lanUrl = null, limits, proxies = 0, contact = null
 module.exports = { createServer, clientIp };
 
 if (require.main === module) {
-  if (fs.existsSync(path.join(__dirname, '.env'))) process.loadEnvFile(path.join(__dirname, '.env')); // private settings, never shared
+  if (fs.existsSync(path.join(ROOT, '.env'))) process.loadEnvFile(path.join(ROOT, '.env')); // private settings, never shared
   const env = process.env, proxies = Math.max(0, parseInt(env.TRUST_PROXY, 10) || 0), port = +env.PORT || 5173, lan = process.argv.includes('--lan');
   const ip = lan && Object.values(os.networkInterfaces()).flat().filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address).sort((a, b) => b.startsWith('192.168.') - a.startsWith('192.168.'))[0];
   const lanUrl = ip ? `http://${ip}:${port}` : null;
-  const server = createServer({ file: path.join(env.DATA_DIR || path.join(__dirname, 'data'), 'meethalfway.db'), lanUrl, proxies, contact: env.CONTACT || null,
+  const server = createServer({ file: path.join(env.DATA_DIR || path.join(ROOT, 'data'), 'meethalfway.db'), lanUrl, proxies, contact: env.CONTACT || null, owner: env.OWNER || null, hosted: env.HOSTED_IN || null,
     base: (env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/+$/, ''), google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { id: env.GOOGLE_CLIENT_ID.trim(), secret: env.GOOGLE_CLIENT_SECRET.trim() } : null });
   server.listen(port, env.HOST || (lan ? '0.0.0.0' : '127.0.0.1'), () => { console.log(`MeetHalfway on http://localhost:${port}`); if (lanUrl) console.log(`On the same Wi-Fi: ${lanUrl}`);
     if (env.HOST && !proxies) console.warn('TRUST_PROXY is not set. Behind a proxy, all visitors would share one request limit.');
-    if (env.HOST && !env.CONTACT) console.warn('CONTACT is not set, so the contact and privacy pages have no address to write to.'); });
+    const unset = ['CONTACT', 'OWNER', 'HOSTED_IN'].filter(k => !env[k]); if (env.HOST && unset.length) console.warn(`Not ready for the public: ${unset.join(', ')} not set, so the privacy page is incomplete.`); });
   const quit = () => { server.close(); server.closeAllConnections(); server.rooms.close(); process.exit(0); }; process.on('SIGINT', quit); process.on('SIGTERM', quit);
 }

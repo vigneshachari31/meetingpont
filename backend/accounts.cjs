@@ -1,6 +1,6 @@
 /* Optional accounts: sessions, saved places, the usual group, settings and "My plans". */
 const crypto = require('crypto'), { promisify } = require('util'), scrypt = promisify(crypto.scrypt);
-const DAY = 864e5, SESSION = 30 * DAY, KEEP_HISTORY = 365, UNUSED = 730 * DAY, MAX = { 0: 10, 1: 12 };
+const DAY = 864e5, SESSION = 30 * DAY, KEEP_HISTORY = 365, UNUSED = 730 * DAY, MAX_PLANS = 100, MAX = { 0: 10, 1: 12 };
 const hash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 
 /* Passwords: scrypt with a random salt, slow on purpose so a stolen database is hard to guess from. */
@@ -12,7 +12,7 @@ const NOBODY = lock(crypto.randomBytes(16).toString('hex')); // checked when the
 const EASY = /^(.)\1+$|^(0?1234567890?|9876543210?|qwertyuiop|asdfghjkl|password|iloveyou|letmein|welcome|admin|meethalfway|mumbai|india)[\d\W]*$/i;
 
 function createAccounts(rooms) {
-  const { raw: db, Oops, cleanDetails, text, placeName } = rooms.inner;
+  const { raw: db, Oops, cleanDetails, cleanPlan, cleanChoice, text, placeName, spot } = rooms.inner;
   const q = Object.fromEntries(Object.entries({
     byGoogle: 'SELECT * FROM users WHERE google_id = ?',
     byEmail: 'SELECT * FROM users WHERE email = ? AND password IS NOT NULL',
@@ -28,13 +28,15 @@ function createAccounts(rooms) {
     live: 'SELECT r.code, r.title, r.meet_date, r.meet_time, r.final_area, r.final_venue, p.is_organiser, (SELECT COUNT(*) FROM people x WHERE x.room_code = r.code) AS n FROM links l JOIN rooms r ON r.code = l.room_code JOIN people p ON p.id = l.person_id WHERE l.user_id = ? ORDER BY r.meet_date, r.meet_time',
     past: 'SELECT * FROM history WHERE user_id = ? ORDER BY meet_date DESC, meet_time DESC',
     forget: 'DELETE FROM history WHERE user_id = ? AND room_code = ?',
+    plans: 'SELECT * FROM plans WHERE user_id = ? ORDER BY meet_date, meet_time', planCount: 'SELECT COUNT(*) AS n FROM plans WHERE user_id = ?', dropPlan: 'DELETE FROM plans WHERE id = ? AND user_id = ?', oldPlans: 'DELETE FROM plans WHERE meet_date < ?',
+    addPlan: 'INSERT INTO plans (id, user_id, meet_date, meet_time, area, venue, people, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', newPlan: 'UPDATE plans SET meet_date = ?, meet_time = ?, area = ?, venue = ?, people = ? WHERE id = ? AND user_id = ?',
     saved: 'SELECT friend, name, place, lat, lon FROM saved WHERE user_id = ? ORDER BY position', clear: 'DELETE FROM saved WHERE user_id = ? AND friend = ?',
     save: 'INSERT INTO saved (user_id, friend, position, name, place, lat, lon) VALUES (?, ?, ?, ?, ?, ?, ?)',
     drop: 'DELETE FROM users WHERE id = ?',
     oldSessions: 'DELETE FROM sessions WHERE expires_at < ?', oldHistory: 'DELETE FROM history WHERE meet_date < ?', oldUsers: 'DELETE FROM users WHERE seen_at < ?',
   }).map(([k, s]) => [k, db.prepare(s)]));
   const fails = new Map(); // wrong passwords per email address, kept in memory for 15 minutes
-  const prune = () => { const now = Date.now(); for (const [k, f] of fails) if (f.until < now) fails.delete(k); q.oldSessions.run(now); q.oldHistory.run(new Date(now - KEEP_HISTORY * DAY).toISOString().slice(0, 10)); q.oldUsers.run(now - UNUSED); };
+  const prune = () => { const now = Date.now(); for (const [k, f] of fails) if (f.until < now) fails.delete(k); q.oldSessions.run(now); const last = new Date(now - KEEP_HISTORY * DAY).toISOString().slice(0, 10); q.oldHistory.run(last); q.oldPlans.run(last); q.oldUsers.run(now - UNUSED); };
   prune(); const timer = setInterval(prune, 36e5); timer.unref();
   const prefs = s => { const { modes, maxTime, budget, maxWalk, maxChanges } = cleanDetails(s); return { modes, maxTime, budget, maxWalk, maxChanges }; };
 
@@ -95,7 +97,8 @@ function createAccounts(rooms) {
       return {
         user: { name: user.name, email: user.email, password: !!user.password }, settings: prefs(JSON.parse(user.settings)), places: pick(0), friends: pick(1),
         plans: [...q.live.all(user.id).map(r => ({ code: r.code, title: r.title, date: r.meet_date, time: r.meet_time, place: placeName(r.final_area, r.final_venue), organiser: !!r.is_organiser, people: r.n, open: true })),
-          ...q.past.all(user.id).map(r => ({ code: r.room_code, title: r.title, date: r.meet_date, time: r.meet_time, place: r.place, organiser: !!r.organiser, open: false }))],
+          ...q.past.all(user.id).map(r => ({ code: r.room_code, title: r.title, date: r.meet_date, time: r.meet_time, place: r.place, organiser: !!r.organiser, open: false })),
+          ...q.plans.all(user.id).map(r => ({ id: r.id, date: r.meet_date, time: r.meet_time, ...spot(r.area, r.venue), people: JSON.parse(r.people), solo: true, open: true })).filter(p => p.title)],
       };
     },
     settings(user, body) { q.settings.run(text(body.name, 24) || user.name, JSON.stringify(prefs(body)), user.id); },
@@ -105,6 +108,17 @@ function createAccounts(rooms) {
       const rows = list.map(x => { const d = cleanDetails({ place: x?.place, lat: x?.lat ?? null, lon: x?.lon ?? null }), name = text(x?.name, 24); if (!name) throw new Oops(400, 'Please give it a name'); if (d.lat == null) throw new Oops(400, 'Please pick a place from the list'); return [name, d.place, d.lat, d.lon]; });
       db.exec('BEGIN IMMEDIATE'); try { q.clear.run(user.id, friend); rows.forEach((r, i) => q.save.run(user.id, friend, i, ...r)); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
     },
+    // A plan made alone. With the id of one of their own plans, that plan is replaced.
+    keepPlan(user, body) {
+      const { date, time } = cleanPlan(body), at = cleanChoice(body.choice), list = body.people; if (!at || date !== body.date || time !== body.time) throw new Oops(400, 'Bad request');
+      if (!Array.isArray(list) || list.length < 2 || list.length > 8) throw new Oops(400, 'Bad request');
+      const whole = (v, max) => Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : null;
+      const people = JSON.stringify(list.map(p => { const name = text(p?.name, 24), leave = /^\d{1,2}:\d\d [AP]M$/.test(p?.leave) ? p.leave : ''; if (!name) throw new Oops(400, 'Bad request'); return { name, color: whole(p.color, 7) ?? 0, leave, min: whole(p.min, 1440), fare: whole(p.fare, 1e5), way: text(p.way, 300) }; }));
+      if (typeof body.id === 'string' && q.newPlan.run(date, time, at.area, at.venue, people, body.id, user.id).changes) return { id: body.id };
+      if (q.planCount.get(user.id).n >= MAX_PLANS) throw new Oops(400, `You can save up to ${MAX_PLANS} plans. Remove an old one first`);
+      const id = crypto.randomBytes(9).toString('base64url'); q.addPlan.run(id, user.id, date, time, at.area, at.venue, people, Date.now()); return { id };
+    },
+    dropPlan(user, id) { q.dropPlan.run(String(id), user.id); },
     forget(user, code) { q.forget.run(user.id, String(code)); },
     // Leaves every room too, so nothing about them stays behind.
     remove(user) { for (const l of q.links.all(user.id)) rooms.remove(l.room_code, { id: l.person_id }, 'me'); q.drop.run(user.id); },

@@ -1,7 +1,7 @@
 /* Login and accounts: node --test test/accounts.test.cjs */
 const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), net = require('net'), { DatabaseSync } = require('node:sqlite');
-const { createServer } = require('../serve.cjs'), { createRooms } = require('../server/rooms.cjs'), { createAccounts } = require('../server/accounts.cjs'), fakeGoogle = require('./fake-google.cjs');
-const osm = require('../js/data/osm.js'), at = s => { const x = osm.stations['rail:' + s]; return { place: x[0], lat: x[1], lon: x[2] }; };
+const { createServer } = require('../backend/server.cjs'), { createRooms } = require('../backend/rooms.cjs'), { createAccounts } = require('../backend/accounts.cjs'), fakeGoogle = require('./fake-google.cjs');
+const osm = require('../shared/data/osm.js'), at = s => { const x = osm.stations['rail:' + s]; return { place: x[0], lat: x[1], lon: x[2] }; };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mh-acc-')), file = path.join(dir, 'a.db'); let g, server, base;
 const freePort = () => new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const plan = { date: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), time: '15:00', purpose: 'hangout', hours: 2, spend: 200 };
@@ -132,13 +132,38 @@ test('deleting an account deletes everything about them and leaves their rooms',
   const v = (await call('GET', `rooms/${r.code}`, null, null, key(friend.token))).body; assert.deepEqual(v.people.map(p => p.name), ['Hari']); assert.equal(v.organiser, true); assert.equal((await call('GET', `rooms/${solo.code}`)).status, 404);
   const db = new DatabaseSync(file), all = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => JSON.stringify(db.prepare(`SELECT * FROM ${t.name}`).all())).join(); db.close(); assert.ok(!/gauri/i.test(all) && !all.includes('g-gone')); assert.equal((await call('GET', 'account', a.cookie)).body.user, null);
 });
+test('a confirmed plan is saved for its owner only, without starts', async () => {
+  const a = await login({ sub: 'g-plan', given_name: 'Isha', email: 'isha@example.com' }), b = await login(bilal), who = { name: 'Riya', color: 1, leave: '1:57 PM', min: 56, fare: 10, way: 'Central Line to Kurla' }, body = { date: plan.date, time: '15:00', choice: { area: 'kurla-station', venue: null }, people: [{ ...who, lat: 19.18, lon: 72.84, place: 'Secretplace' }, { name: ' Kabir ', leave: '<b>', min: -4, fare: 'x' }] };
+  const area = require('../shared/data/network.js').AREAS.find(a => a.name === 'Kurla Station'); body.choice.area = area.id; const send = (c, x) => call('POST', 'account/plans', c, { ...body, ...x }), list = async c => (await call('GET', 'account', c)).body.plans.filter(p => p.solo);
+  assert.equal((await send(null)).status, 401); const made = await send(a.cookie); assert.equal(made.status, 200); const [p] = await list(a.cookie);
+  assert.deepEqual([p.title, p.date, p.time, p.lat], ['Kurla Station', plan.date, '15:00', area.lat]); assert.deepEqual(p.people, [who, { name: 'Kabir', color: 0, leave: '', min: null, fare: null, way: '' }]); assert.ok(!JSON.stringify(p).includes('Secretplace'));
+  assert.equal((await send(a.cookie, { id: made.body.id, time: '17:00' })).body.id, made.body.id); assert.deepEqual((await list(a.cookie)).map(p => p.time), ['17:00']); // the same plan, changed
+  const other = await send(b.cookie, { id: made.body.id }); assert.notEqual(other.body.id, made.body.id); assert.equal((await list(a.cookie))[0].time, '17:00'); // someone else's id changes nothing of theirs
+  await call('DELETE', 'account/plans/' + made.body.id, b.cookie); assert.equal((await list(a.cookie)).length, 1); await call('DELETE', 'account/plans/' + made.body.id, a.cookie); assert.equal((await list(a.cookie)).length, 0);
+  for (const bad of [{ people: [] }, { people: [who] }, { people: Array(9).fill(who) }, { people: [who, { name: ' ' }] }, { people: [null, who] }, { choice: { area: 'x' } }, { choice: null }, { date: 'soon' }, { time: '25:00' }]) assert.equal((await send(a.cookie, bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+});
 test('every page opens, old room links still work, and unknown pages say so', async () => {
   for (const p of ['/', '/plan', '/about', '/contact', '/privacy', '/terms', '/login', '/account']) { const r = await get(p), t = await r.text(); assert.equal(r.status, 200, p); assert.ok(!t.includes('{{') && /<title>[^<]+<\/title>/.test(t) && (t.match(/<h1/g) || []).length <= 1, p); }
   assert.equal((await get('/?room=ABCD')).headers.get('location'), '/plan?room=ABCD'); const lost = await get('/nope/here'); assert.equal(lost.status, 404); assert.ok((await lost.text()).includes("doesn't exist")); assert.equal((await get('/account')).headers.get('x-robots-tag'), 'noindex');
 });
+test('one set of colours: site.css uses only the shared names, and both themes are easy to read', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, '../frontend', f), 'utf8'), site = read('css/site.css').replace(/\.google[^}]*}/g, ''), css = read('css/style.css');
+  assert.deepEqual(site.match(/#[0-9a-f]{6}\b/gi) || [], []); assert.ok(!/border-radius:(8|10|14)px/.test(site + css));
+  const names = s => Object.fromEntries([...s.matchAll(/--([\w-]+):(#[0-9a-f]{3,6})\b/gi)].map(m => [m[1], m[2].length === 4 ? '#' + [...m[2].slice(1)].map(c => c + c).join('') : m[2]]));
+  const light = names(css.match(/:root\{[^}]*}/)[0]), dark = { ...light, ...names(css.match(/\[data-theme=dark]\{[^}]*}/)[0]) };
+  const lum = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((t, x, i) => t + x * [.2126, .7152, .0722][i], 0), ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+  for (const [name, t] of Object.entries({ light, dark })) for (const [a, b, need] of [['ink', 'paper', 7], ['mute', 'paper', 4.5], ['mute', 'card', 4.5], ['mute', 'tint', 4.5], ['onlime', 'lime', 7], ['err', 'errbg', 4.5], ['err', 'paper', 4.5], ['edge', 'card', 3], ['edge', 'paper', 3], ['focus', 'paper', 3], ['onmarker', 'marker', 7]])
+    assert.ok(ratio(t[a], t[b]) >= need, `${name}: ${a} on ${b} is ${ratio(t[a], t[b]).toFixed(1)}, needs ${need}`);
+});
 test('the example on the home page is what the planner really gives', () => {
-  const MH = require('../js/engine.js'), E = MH.createEngine(require('../js/data/network.js'), osm, require('../js/data/roads.js'), require('../js/data/timetable.js')), home = fs.readFileSync(path.join(__dirname, '../pages/home.html'), 'utf8');
+  const MH = require('../shared/engine.js'), E = MH.createEngine(require('../shared/data/network.js'), osm, require('../shared/data/roads.js'), require('../shared/data/timetable.js')), home = fs.readFileSync(path.join(__dirname, '../frontend/pages/home.html'), 'utf8');
   const four = { Aarav: 'Borivali', Riya: 'Malad', Kabir: 'Andheri', Meera: 'Panvel' }, r = E.recommend(Object.entries(four).map(([name, s]) => ({ name, ...at(s), maxTime: 120 })), { when: new Date('2027-01-03T15:00'), purpose: 'hangout', spend: 300 });
   Object.keys(four).forEach((n, i) => assert.ok(home.includes(`${n}, ${r.top[0].journeys[i].min} min`), n));
-  for (const x of [r.top[0], r.baselines.midpoint, r.baselines.fastest]) { const m = x.journeys.map(j => j.min), row = home.split('<tr').slice(1).find(t => t.includes(`>${x.area.name}<`)); assert.ok(row && row.includes(`<td>${Math.min(...m)} min</td><td>${Math.max(...m)} min</td>`), x.area.name); }
+  const long = x => { const m = x.journeys.map(j => j.min), top = Math.max(...m); return [top, Object.keys(four).filter((_, i) => m[i] === top).join(' and ')]; };
+  for (const x of [r.top[0], r.baselines.midpoint, r.baselines.fastest]) { const [m, who] = long(x), row = home.split('<li class="bar').slice(1).find(t => t.includes(`>${x.area.name}<`)); assert.ok(row && row.includes(`<b>${m} min</b>`) && row.includes(`>${who}<`) && row.includes(`width:${Math.round(m / Math.max(...[r.top[0], r.baselines.midpoint, r.baselines.fastest].map(x => long(x)[0])) * 100)}%`), x.area.name); }
+  for (const x of r.top) assert.ok(home.includes(`<b>${x.area.name}</b><i>${long(x)[0]} min</i>`), x.area.name);
+  const stops = [...home.matchAll(/class="stop[^>]*>.*?<b>(.*?)<\/b><span>(\d+) min/g)]; assert.equal(stops.length, 3); for (const [, n, min] of stops) assert.ok(r.top[0].venues.list.some(v => v.name === n && Math.max(...v.journeys.map(j => j.min)) === +min), n);
+  const E2 = r.top[0].journeys, clock = d => d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase(), sheet = home.split('<li class="trip">').slice(1);
+  E2.forEach((j, i) => { const t = sheet[i]; assert.ok(t.includes(`Leave ${clock(E.times(j, new Date('2027-01-03T15:00')).leave)}<`) && t.includes(`<b>${j.min} min</b>`) && t.includes(`₹${j.fare}<`), 'row ' + i); for (const l of j.legs) if (l.type === 'ride') assert.ok(t.includes(`${l.line.name} <b>${Math.round(l.min)} min</b>`), l.line.name); assert.equal([...t.split('class="route"')[1].matchAll(/<b>(\d+) min/g)].reduce((x, m) => x + +m[1], 0), j.min); });
+  const text = home.slice(home.indexOf('id="places"')).replaceAll('&amp;', '&'), areas = require('../shared/data/network.js').AREAS.filter(a => !a.only); assert.equal(areas.length, 54); for (const a of areas) assert.ok(new RegExp('[>,] ?' + a.name.replace(/[&]/g, '&') + '[,<]').test(text), a.name);
 });

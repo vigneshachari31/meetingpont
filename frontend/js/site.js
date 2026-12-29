@@ -2,13 +2,16 @@
 (function () {
   const $ = s => document.querySelector(s), I = window.MH_ICONS;
   let look = null; try { look = localStorage.getItem('mh-look'); } catch {}
-  function theme(t) { document.documentElement.dataset.theme = t; const b = $('#theme'); b.innerHTML = t === 'dark' ? I.sun : I.moon; b.title = t === 'dark' ? 'Light mode' : 'Dark mode'; b.setAttribute('aria-label', b.title); $('meta[name=theme-color]').content = t === 'dark' ? '#131411' : '#F7F5F0'; }
+  function theme(t) { document.documentElement.dataset.theme = t; const b = $('#theme'); b.innerHTML = t === 'dark' ? I.sun + 'Light' : I.moon + 'Dark'; b.setAttribute('aria-label', t === 'dark' ? 'Light mode' : 'Dark mode'); $('meta[name=theme-color]').content = t === 'dark' ? '#131411' : '#F7F5F0'; }
   theme(look === 'dark' ? 'dark' : 'light');
   $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; theme(t); try { localStorage.setItem('mh-look', t); } catch {} };
-  for (const a of document.querySelectorAll('.nav nav a')) if (a.pathname === location.pathname) a.setAttribute('aria-current', 'page');
+  for (const a of document.querySelectorAll('.nav nav a, .side a')) if (a.pathname === location.pathname && !a.hash) a.setAttribute('aria-current', 'page');
 
-  const contact = $('#contact');
-  if (contact) fetch('/api/info').then(r => r.json()).then(i => { if (!i.contact) return; const a = document.createElement('a'); a.href = 'mailto:' + i.contact; a.textContent = i.contact; contact.replaceChildren(contact.dataset.before, a); }).catch(() => {});
+  for (const i of document.querySelectorAll('[data-icon]')) i.outerHTML = I[i.dataset.icon] || '';
+
+  // Who runs the site, how to reach them and where the data is kept: set in .env, see HOSTING.md.
+  const facts = ['contact', 'owner', 'hosted'].map(k => [k, $('#' + k)]).filter(([, el]) => el);
+  if (facts.length) fetch('/api/info').then(r => r.json()).then(i => { for (const [k, el] of facts) if (i[k]) { let v = i[k]; if (k === 'contact') { v = document.createElement('a'); v.href = 'mailto:' + i[k]; v.textContent = i[k]; } el.replaceChildren(el.dataset.before, v, el.dataset.after || ''); } }).catch(() => {});
 
   if ($('#enter')) {
     const f = $('#enter'), q = new URLSearchParams(location.search), err = $('#problem'), want = q.get('next') || '/account';

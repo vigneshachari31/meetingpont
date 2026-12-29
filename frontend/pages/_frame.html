@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="description" content="{{about}}">
+<meta property="og:site_name" content="MeetHalfway"><meta property="og:title" content="{{title}}"><meta property="og:description" content="{{about}}">
+<meta name="theme-color" content="#F7F5F0">
+
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css"><link rel="stylesheet" href="/css/site.css">
+<script src="/js/look.js"></script>
+</head>
+<body class="paper">
+<a class="skip" href="#main">Skip to main content</a>
+<header class="nav">
+  <a class="logo" href="/" aria-label="MeetHalfway home"><svg viewBox="0 0 32 26" aria-hidden="true"><path d="M4 23V5l12 10L28 5v18"/><circle cx="16" cy="15" r="4.6"/></svg><span>MeetHalfway</span></a>
+  <nav aria-label="Main"><a href="/#how">How it works</a><a href="/#places">Places</a><a href="/about">About</a></nav>
+  <span id="me"></span>
+  <a class="line small" href="/plan">Plan a meetup</a>
+  <button id="theme" class="icon" type="button"></button>
+</header>
+<main id="main" tabindex="-1">
+{{body}}
+</main>
+<footer class="base">
+  <div class="cols">
+    <div><a class="logo" href="/" aria-label="MeetHalfway home"><svg viewBox="0 0 32 26" aria-hidden="true"><path d="M4 23V5l12 10L28 5v18"/><circle cx="16" cy="15" r="4.6"/></svg><span>MeetHalfway</span></a><p>Fair places to meet in Mumbai, Thane and Navi Mumbai.</p></div>
+    <nav aria-labelledby="f1"><h2 id="f1">Plan</h2><a href="/plan">Plan a meetup</a><a href="/plan?invite">Invite friends</a><a href="/account">My plans</a></nav>
+    <nav aria-labelledby="f2"><h2 id="f2">MeetHalfway</h2><a href="/#how">How it works</a><a href="/about">About</a><a href="/contact">Contact</a></nav>
+    <nav aria-labelledby="f3"><h2 id="f3">Your data</h2><a href="/privacy">Privacy</a><a href="/privacy#delete">Delete my data</a><a href="/terms">Terms</a></nav>
+  </div>
+  <p class="fine">Places from OpenStreetMap contributors. Not connected with Indian Railways or the metro companies.</p>
+</footer>
+<div id="toast" role="status"></div>
+<script src="/js/me.js"></script><script src="/js/icons.js"></script><script src="/js/site.js"></script>
+</body>
+</html>

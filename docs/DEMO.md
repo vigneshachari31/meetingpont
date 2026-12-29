@@ -4,7 +4,7 @@ About 5 minutes. Lines in quotes are suggestions; say them your own way.
 
 ## Before you start
 
-- [ ] Run `node serve.cjs` and open http://localhost:5173. You should see the homepage with an example group on the map.
+- [ ] Run `node backend/server.cjs` and open http://localhost:5173. You should see the homepage with an example group on the map.
 - [ ] Open an **incognito window** at the same address and leave it behind. It acts as your friend's phone, so the demo does not depend on Wi-Fi.
 - [ ] Check the internet. Only the map needs it; the recommendations work without it.
 - [ ] Take screenshots of steps 2, 3 and 5 as a backup.
@@ -119,11 +119,11 @@ Answer truthfully and follow your college's rules on declaring it. Be ready to e
 
 ## Code to know before the viva
 
-- [js/engine.js:124](js/engine.js#L124) Dijkstra from one person
-- [js/engine.js:261](js/engine.js#L261) the fairness score
-- [js/engine.js:275](js/engine.js#L275) limits, ranking, compromises
-- [js/engine.js:17](js/engine.js#L17) the weights
-- [js/data/network.js:20](js/data/network.js#L20) lines and stops
-- [server/rooms.cjs:96](server/rooms.cjs#L96) what other people may see
-- [server/schema.sql](server/schema.sql) the database tables
-- [server/db.cjs:39](server/db.cjs#L39) saving a room in one transaction
+- [shared/engine.js](../shared/engine.js) Dijkstra from one person
+- [shared/engine.js](../shared/engine.js) the fairness score
+- [shared/engine.js](../shared/engine.js) limits, ranking, compromises
+- [shared/engine.js](../shared/engine.js) the weights
+- [shared/data/network.js](../shared/data/network.js) lines and stops
+- [backend/rooms.cjs](../backend/rooms.cjs) what other people may see
+- [backend/schema.sql](../backend/schema.sql) the database tables
+- [backend/db.cjs](../backend/db.cjs) saving a room in one transaction

@@ -4,7 +4,7 @@ Finds the fairest areas in Mumbai, Thane and Navi Mumbai for a group to meet, wi
 
 ## Run it
 
-    node serve.cjs
+    node backend/server.cjs
 
 Open http://localhost:5173. Needs Node 22.13 or newer and an internet connection for the map. There is nothing to install: SQLite is built into Node.
 Node prints "SQLite is an experimental feature" when it starts. That is expected.
@@ -20,9 +20,9 @@ Everyone's screen updates live. The organiser sets the plan and makes the final 
 
 | Who needs to open the link | Do this |
 |---|---|
-| Two browsers on this computer | `node serve.cjs` |
-| Phones on the same Wi-Fi | `node serve.cjs --lan`, and allow it if Windows Firewall asks |
-| Anyone, anywhere | Put it on a host. See [HOSTING.md](HOSTING.md) |
+| Two browsers on this computer | `node backend/server.cjs` |
+| Phones on the same Wi-Fi | `node backend/server.cjs --lan`, and allow it if Windows Firewall asks |
+| Anyone, anywhere | Put it on a host. See [HOSTING.md](docs/HOSTING.md) |
 
 - Starts and routes are hidden from the group unless the person shows them. For a hidden person, everything others receive, the ranking included, is worked out from one typical point in their zone (zones are built around stations at least 2.5 km apart). So nobody can work out the real start, however often they change their own start or vote. They can learn the zone. The price: with hidden starts the suggested place is sometimes less fair, so people who show their start get the best result.
 - Starts are rounded to about 100 m before they are saved.
@@ -33,7 +33,7 @@ Everyone's screen updates live. The organiser sets the plan and makes the final 
 
 ## Accounts
 
-Login is optional, by email and password. It needs no setup. Google sign-in is also built but off: see [LOGIN.md](LOGIN.md).
+Login is optional, by email and password. It needs no setup. Google sign-in is also built but off: see [LOGIN.md](docs/LOGIN.md).
 A logged-in person gets My plans, saved places, a usual group and default travel settings, and can delete the account in Settings.
 
 - We store the name, email and a scrypt hash of the password. After 10 wrong passwords an account waits 15 minutes.
@@ -52,7 +52,7 @@ A logged-in person gets My plans, saved places, a usual group and default travel
 - `people`: name, start, transport and limits, linked to a room
 - `votes`: one per person, for an area or a place in it
 
-Deleting a room deletes its people and votes. Each change is saved in one transaction. The tables are in `server/schema.sql`.
+Deleting a room deletes its people and votes. Each change is saved in one transaction. The tables are in `backend/schema.sql`.
 Stations, venues and lines are not in the database: they are fixed data files, because the planner also needs them to plan without a room.
 
 ## How it decides
@@ -62,11 +62,14 @@ Stations, venues and lines are not in the database: they are fixed data files, b
 3. For each of 54 areas, every person gets their best door-to-door trip within their limits. Beaches, parks and sights use a list of named places instead, and big malls are added for shopping.
 4. Areas that break a limit (time, budget, walking, changes) are dropped. If fewer than 3 are left, the closest compromises are shown and labelled.
 5. The rest are scored by how much worse each is than the best one: an extra hour counts the same as an extra ₹150. For cafés, food, study and work, an area with fewer than 4 places loses 4 minutes for each one missing. Lower is better.
-   Most balanced = 0.5 x longest trip + 0.3 x average trip + 0.2 x highest fare.
+   Most balanced = 0.4 x longest trip + 0.25 x average trip + 0.2 x gap between the longest and shortest trip + 0.15 x highest fare.
+   The gap is divided by (people / 6), so it counts three times as much for two people as for six. An area that is slower for everybody is not chosen just for being even: see `sensible` in `shared/engine.js`.
+   Places inside an area are ranked with the same rules, using everyone's real trip to each place (`fairVenues`).
+   The 10 best areas are then judged again by the trip to their fairest place. A near tie keeps the area whose centre is fairest: another area only goes first if its longest trip is at least 3 minutes shorter, or its highest fare is at least ₹30 lower and nobody travels over 3 minutes more (`clearly`).
 
 6. The three shown are at least 2.5 km apart when possible, so they are real alternatives.
 
-Equal times are not a goal: 80/80/80 minutes is "equal" but worse for everyone than 30/40/50.
+Even trips count, but they are not the only goal: 16 and 17 minutes beats 18 and 0, while 80/80/80 is still worse for everyone than 30/40/50.
 
 The sample group (Borivali, Malad, Andheri, Panvel) shows why this matters:
 
@@ -88,27 +91,34 @@ Starts can be anywhere in the wider region, as far as Dahanu Road, Kasara, Khopo
 ## Renewing the timetable
 
 Download `suburban-rail.zip` and `metro.zip` from https://github.com/reclaimchennai/India_GTFS (folder `maharashtra/mumbai`), unzip each into its own folder, then run
-`node tools/build-timetable.cjs <rail folder> <metro folder> --check` and the tests. The train data comes from https://github.com/TracksideTransport/Mumbai-Suburban-Rail-GTFS. Both are ODbL 1.0: keep the credit, and `js/data/timetable.js` stays under the same licence.
+`node tools/build-timetable.cjs <rail folder> <metro folder> --check` and the tests. The train data comes from https://github.com/TracksideTransport/Mumbai-Suburban-Rail-GTFS. Both are ODbL 1.0: keep the credit, and `shared/data/timetable.js` stays under the same licence.
 
-## Files
+## Folders
 
-- `js/engine.js` routing and ranking, no browser code
-- `js/data/network.js` lines, frequencies, fares, areas, sources
-- `js/data/roads.js` generated driving distances, used for auto, taxi and car trips
-- `js/timetable.js` finds real departures; `js/data/timetable.js` the generated timetable
-- `js/data/osm.js` generated stations, venues, places
-- `serve.cjs`, `server/rooms.cjs` the server, room rules and privacy
-- `server/db.cjs`, `server/schema.sql` the SQLite database
-- `js/room.js` talks to the server
-- `js/app.js`, `css/style.css`, `index.html` the planner, at `/plan`
-- `server/accounts.cjs`, `server/google.cjs` accounts and Google sign-in
+    frontend/   what people see: index.html (the planner), pages/, css/, js/
+    backend/    the server, rooms, accounts and the database code
+    shared/     the planner's calculations and Mumbai data, used by both the page and the server
+    test/       automatic tests
+    tools/      scripts that rebuild the data
+    docs/       hosting, login and demo notes
+    data/       the saved database (created by the server, never shared or committed)
+
+**frontend**
+- `index.html`, `js/app.js`, `css/style.css` the planner, at `/plan`
 - `pages/` Home, About, Contact, Privacy, Terms, Login and Account, all inside `pages/_frame.html`; `css/site.css` their look
-- `js/me.js` who is logged in; `js/account.js` the account page; `js/site.js` the other pages; `js/places.js` place search
-- `js/privacy.js` "Delete my data"
-- `LOGIN.md`, `.env.example` setting up login
-- `HOSTING.md`, `Dockerfile`, `package.json` for putting it online
-- `js/map.js` the map: own style, animated routes, markers
-- `js/icons.js` the icon set
-- `js/data/photos.js` real photos from Wikimedia Commons with authors and licences. A venue only gets a photo when OpenStreetMap links that exact place to one
+- `js/map.js` the map; `js/icons.js` the icons; `js/look.js` light and dark; `js/places.js` place search; `js/room.js` talks to the server
+- `js/me.js` who is logged in; `js/account.js` the account page; `js/site.js` the other pages; `js/privacy.js` "Delete my data"
+- `js/card.js` the plan card: a picture of a confirmed plan, drawn in the browser
+- `js/photos.js` real photos from Wikimedia Commons with authors and licences. A venue only gets a photo when OpenStreetMap links that exact place to one
+
+**backend**
+- `server.cjs` the server; `rooms.cjs` room rules and privacy; `accounts.cjs`, `google.cjs` accounts and Google sign-in
+- `db.cjs`, `schema.sql` the SQLite database
+
+**shared**
+- `engine.js` routing and ranking; `timetable.js` finds real departures
+- `data/network.js` lines, frequencies, fares, areas, sources; `data/osm.js` generated stations, venues, places; `data/roads.js` generated driving distances; `data/timetable.js` the generated timetable
+
+`docs/HOSTING.md`, `Dockerfile` and `package.json` are for putting it online. `docs/LOGIN.md` and `.env.example` are for Google sign-in.
 
 Local train fare table via [Mumbai-Suburban-Rail-GTFS](https://github.com/TracksideTransport/Mumbai-Suburban-Rail-GTFS), a volunteer project (ODbL, unofficial). Map data (c) OpenStreetMap contributors, ODbL. Map tiles by OpenFreeMap and OpenMapTiles, drawn with MapLibre. Photos: authors and licences are shown beside each photo.

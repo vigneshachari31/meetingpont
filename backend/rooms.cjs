@@ -1,8 +1,8 @@
 /* Shared meeting rooms: rules and what each person is allowed to see. Storage is in db.cjs.
  * Ranking runs here, not in the browser, so nobody receives another person's start. */
 const crypto = require('crypto'), { openDb } = require('./db.cjs');
-const MH = require('../js/engine.js'), net = require('../js/data/network.js'), osm = require('../js/data/osm.js');
-const E = MH.createEngine(net, osm, require('../js/data/roads.js'), require('../js/data/timetable.js'));
+const MH = require('../shared/engine.js'), net = require('../shared/data/network.js'), osm = require('../shared/data/osm.js');
+const E = MH.createEngine(net, osm, require('../shared/data/roads.js'), require('../shared/data/timetable.js'));
 
 const COLORS = ['#2F6FED', '#D9531E', '#1B8F63', '#A83BB8', '#8A6A00', '#0088A0', '#CC2F63', '#5F6E22'];
 const MAX_PEOPLE = COLORS.length, MAX_ROOMS = 20000, DAY = 864e5;
@@ -27,7 +27,7 @@ const num = (v, lo, hi, d) => typeof v === 'number' && Number.isFinite(v) ? Math
 function cleanPlan(p = {}, old = {}) {
   p = p || {}; const o = { date: '', time: '15:00', purpose: 'hangout', hours: 3, spend: 300, mode: 'balanced', weights: MH.MODES.balanced.weights, ...old };
   const date = /^\d{4}-\d\d-\d\d$/.test(p.date) && !isNaN(new Date(p.date)) ? p.date : o.date;
-  const w = {}; for (const k of ['longest', 'average', 'fare', 'comfort']) w[k] = num(p.weights?.[k], 0, 1, o.weights[k] || 0);
+  const w = {}; for (const k of ['longest', 'average', 'uneven', 'fare', 'comfort']) w[k] = num(p.weights?.[k], 0, 1, o.weights[k] || 0);
   return {
     date: date || new Date().toISOString().slice(0, 10), time: /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time) ? p.time : o.time,
     purpose: Object.hasOwn(MH.PURPOSES, p.purpose) ? p.purpose : o.purpose, hours: num(p.hours, 1, 12, o.hours), spend: num(p.spend, 0, 100000, o.spend),
@@ -90,7 +90,7 @@ function createRooms(file) {
       for (const t of res.top) {
         t.venues = { count: t.venues.count, list: t.venues.list.slice() };
         for (const c of picks) if (c.area === t.area.id && c.venue != null && !t.venues.list.some(v => v.id === c.venue)) t.venues.list.push({ ...E.venue(c.venue), km: MH.km(t.area, E.venue(c.venue)) });
-        t.venues.list = t.venues.list.map(v => ({ ...v, journeys: E.toVenue(res, v, plan.spend) }));
+        t.venues.list = t.venues.list.map(v => ({ ...v, journeys: v.journeys || E.toVenue(res, v, plan.spend) }));
       }
       out = { group, res, own: new Map() };
     }
@@ -101,7 +101,8 @@ function createRooms(file) {
   function ownTrips({ res, own }, me, spend) {
     if (!own.has(me.id)) {
       const prep = E.prepare(me, res.peak, res.when), to = x => E.journey(prep, x, spend), b = res.baselines;
-      own.set(me.id, { top: res.top.map(t => ({ area: to(t.area), venues: t.venues.list.map(to) })), midpoint: b && to(b.midpoint.area), fastest: b && to(b.fastest.area) });
+      const spot = t => to(t.place == null ? t.area : E.venue(t.place)); // an area's trips go to its fairest place
+      own.set(me.id, { top: res.top.map(t => ({ area: spot(t), venues: t.venues.list.map(to) })), midpoint: b && spot(b.midpoint), fastest: b && spot(b.fastest) });
     }
     return own.get(me.id);
   }
@@ -125,7 +126,7 @@ function createRooms(file) {
     const done = compute(r), { group, res } = done, at = group.findIndex(p => p.id === me.id), own = res && at >= 0 && me.hidden ? ownTrips(done, me, r.plan.spend) : null;
     const pack = (js, mine) => js.map((j, i) => packJourney(own && i === at ? mine : j, group[i], me));
     const sums = js => js.every(Boolean) ? E.measure(js) : null; // totals always match the trips this person can see
-    const row = (t, k) => { const js = pack(t.journeys, own && own.top[k].area); return { area: t.area, m: sums(js) || t.m, score: t.score, compromise: !!t.compromise, kept: !!t.kept, issues: [], journeys: js, venues: { count: t.venues.count, list: t.venues.list.map((v, n) => ({ ...v, journeys: pack(v.journeys, own && own.top[k].venues[n]) })) } }; };
+    const row = (t, k) => { const js = pack(t.journeys, own && own.top[k].area); return { area: t.area, place: t.place, m: sums(js) || t.m, score: t.score, compromise: !!t.compromise, kept: !!t.kept, issues: [], journeys: js, venues: { count: t.venues.count, list: t.venues.list.map((v, n) => ({ ...v, journeys: pack(v.journeys, own && own.top[k].venues[n]) })) } }; };
     const slim = (t, mine) => { const js = pack(t.journeys, mine); return { area: t.area, m: sums(js) || t.m, journeys: js.map(j => ({ min: j ? j.min : 0 })) }; };
     const { token: _t, vote: _v, ...mine } = me;
     return {
@@ -137,7 +138,7 @@ function createRooms(file) {
   }
 
   return {
-    inner: { raw: db.raw, Oops, cleanDetails, text, placeName },
+    inner: { raw: db.raw, Oops, cleanDetails, cleanPlan, cleanChoice, text, placeName, spot: (area, venue) => { const a = net.AREAS.find(a => a.id === area), v = a && venue != null && E.venue(venue); return a && { area: a.name, title: (v || a).name, lat: (v || a).lat, lon: (v || a).lon }; } },
     personFor(c, token) { const r = typeof token === 'string' && db.load(String(c).toUpperCase()), p = r && whoIs(r, token); return p ? p.id : null; },
     view, close() { clearInterval(timer); db.close(); }, prune, healthy: () => db.count() >= 0,
     create(body) {
